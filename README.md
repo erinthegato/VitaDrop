@@ -158,10 +158,27 @@ In the **Shortcuts** app, tap **+**, rename the shortcut **Install latest build*
 
 Open VitaDrop on the Vita (with **Install: On**), then run the shortcut.
 
+### Game updates straight from GitHub (no phone needed)
+
+VitaDrop can download a new game build from a GitHub release and install it by itself over Wi-Fi.
+
+**Set it up once:**
+
+1. Open VitaDrop on the Vita, and open its page on your phone (scan the QR code).
+2. Tap **Game updates from GitHub**.
+3. The repo is filled in as `erinthegato/LSPDFR-Vita-Edition`. Change it for another game.
+4. If the repo is private, paste a token (the page shows how to make one: **Contents: Read-only** for just that repo). A public repo needs no token.
+5. Tap **Save and check for updates**.
+
+**After that:** open VitaDrop. It checks GitHub as soon as Wi-Fi connects. When the screen says **Game update v0.x ready: press SELECT**, press **SELECT**. VitaDrop downloads the newest release's `.vpk`, installs it over the old version (your save data stays), and shows **Installed** when it's done. Press **SELECT** any time to check again.
+
+The repo and token are saved in `ux0:data/VitaDrop/.github`. The last installed version is in `.github_installed`. The game repo needs a published **release** with a `.vpk` file attached; VitaDrop takes the first `.vpk` in the newest release.
+
 ### Buttons
 
 | Button | What it does |
 |---|---|
+| **SELECT** | Check GitHub for a game update, and install it when one is ready |
 | **SQUARE** | Auto-install `.vpk` files on / off |
 | **CIRCLE** | Music on / off |
 | **TRIANGLE** | Screen off (transfers keep going) |
@@ -185,6 +202,8 @@ While VitaDrop is open, the Vita won't go to sleep by itself, so close the app w
 - **Safari can't open the page**: make sure the iPhone is on the same Wi-Fi network, not mobile data. Some guest or public networks block devices from talking to each other.
 - **The same file name sent twice**: the second copy is saved as `name (1).ext`, so nothing gets overwritten.
 - **iPhone photos arrive as .jpg instead of .heic**: that's normal. iOS often converts photos when Safari uploads them.
+- **Game update says the token is wrong or expired**: make a new token and paste it on the page again. **No release found** means the repo has no published release yet, or the token can't see that repo.
+- **Game update says the certificate wasn't accepted**: check the Vita's date and time in Settings.
 - **Upload failed**: the connection dropped or the memory card is full. A half-finished file is deleted automatically.
 
 ## How the code is organised
@@ -198,6 +217,8 @@ While VitaDrop is open, the Vita won't go to sleep by itself, so close the app w
 | `src/server.c` | The small web server that serves the upload page and saves files |
 | `src/vpk_install.c` | Installs a received `.vpk` (unzips it, writes `head.bin`, asks the Vita to install it) |
 | `src/sha1.c` | A small SHA-1, used to sign `head.bin` |
+| `src/github_update.c` | Checks GitHub for a new release and downloads and installs it (uses curl, OpenSSL and cJSON) |
+| `certs/roots.pem` | Root certificates for talking to GitHub securely (the Vita's own list is too old) |
 | `tools/head_bin.cmake` | Downloads VitaShell's `head.bin` template at build time |
 | `tests/` | Tests for the installer that run on a normal computer: `sh tests/run_tests.sh` |
 | `web/index.html` | The upload page your iPhone sees |
@@ -206,8 +227,8 @@ While VitaDrop is open, the Vita won't go to sleep by itself, so close the app w
 
 ## Security note
 
-While VitaDrop is open, anyone on the same Wi-Fi network can upload files to the Vita (uploads only, so they can't read or delete anything). With auto-install on, they could also install an app. Close the app when you're done, and avoid using it on public Wi-Fi.
+While VitaDrop is open, anyone on the same Wi-Fi network can upload files to the Vita (uploads only, so they can't read or delete anything). With auto-install on, they could also install an app. The GitHub token is stored as plain text on the memory card, so give it read-only access to one repo only. Close the app when you're done, and avoid using it on public Wi-Fi.
 
 ## Credits
 
-Installing `.vpk` files uses the same method as [VitaShell](https://github.com/TheOfficialFloW/VitaShell) by TheFloW, including its `head.bin` template, which is downloaded when the app is built. VitaShell is licensed under the GPL-3.0.
+Installing `.vpk` files uses the same method as [VitaShell](https://github.com/TheOfficialFloW/VitaShell) by TheFloW, including its `head.bin` template, which is downloaded when the app is built. VitaShell is licensed under the GPL-3.0. Game updates use [cJSON](https://github.com/DaveGamble/cJSON) (MIT), downloaded at build time, and VitaSDK's curl and OpenSSL.
