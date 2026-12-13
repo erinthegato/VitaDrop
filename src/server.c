@@ -1,15 +1,21 @@
 /*
  * VitaDrop web server.
  *
- * A tiny HTTP server with two pages:
+ * A tiny HTTP server with three pages:
  *   GET  /                  -> the upload page (web/index.html)
  *   POST /upload?name=FILE  -> the request body is the file; it is saved to disk
+ *   GET  /status            -> one line of text saying what happened last
+ *
+ * With auto-install on, a received .vpk is installed after the phone gets its
+ * answer (see run_pending_install). A /status request that arrives during the
+ * install waits until it's finished, so a shortcut can use it to hear the result.
  *
  * It only uses standard C and POSIX sockets, so the same code runs on the
  * Vita (built with VitaSDK) and on a normal computer (for testing).
  */
 #include "server.h"
 #include "page_html.h"
+#include "vpk_install.h"
 
 #include <ctype.h>
 #include <errno.h>
@@ -37,6 +43,10 @@
 #define MSG_NOSIGNAL 0
 #endif
 
+#ifndef VITADROP_TITLE_ID
+#define VITADROP_TITLE_ID "VDRP00001"
+#endif
+
 #define HEADER_MAX   8192
 #define CHUNK_SIZE   (256 * 1024)   /* read/write the file 256 KB at a time */
 
@@ -45,6 +55,9 @@ static int g_port;
 static int g_listen_fd = -1;
 static volatile int g_keep_running = 0;
 static ServerStatus g_status;
+static volatile int g_auto_install = 0;
+static char g_pending_install[512];   /* a .vpk waiting to be installed */
+static char g_pending_name[220];
 
 /* ---------- small helpers ---------- */
 
@@ -449,11 +462,64 @@ static void handle_upload(int fd, const char *path, const char *headers,
 
     g_status.files_received++;
     g_status.bytes_received += received;
-    set_message("Saved %.100s", saved_name);
 
-    char reply[320];
-    snprintf(reply, sizeof(reply), "{\"ok\":true,\"saved\":\"%s\"}", saved_name);
+    /* A .vpk with auto-install on: install it once the phone has its answer. */
+    const char *dot = strrchr(saved_name, '.');
+    int install = g_auto_install && dot && strcasecmp(dot, ".vpk") == 0;
+    if (install) {
+        snprintf(g_pending_install, sizeof(g_pending_install), "%s", file_path);
+        snprintf(g_pending_name, sizeof(g_pending_name), "%s", saved_name);
+        set_message("Saved %.100s, installing...", saved_name);
+    } else {
+        set_message("Saved %.100s", saved_name);
+    }
+
+    char reply[360];
+    snprintf(reply, sizeof(reply), "{\"ok\":true,\"saved\":\"%s\",\"installing\":%s}",
+             saved_name, install ? "true" : "false");
     send_response(fd, "200 OK", "application/json", reply, strlen(reply));
+}
+
+/* ---------- installing a received .vpk ---------- */
+
+static void install_progress(uint64_t done, uint64_t total)
+{
+    g_status.current_done = done;
+    g_status.current_total = total;
+    keep_awake();
+}
+
+static void run_pending_install(void)
+{
+    char path[512], name[220];
+    snprintf(path, sizeof(path), "%s", g_pending_install);
+    snprintf(name, sizeof(name), "%s", g_pending_name);
+    g_pending_install[0] = '\0';
+
+    char work_dir[300];
+    snprintf(work_dir, sizeof(work_dir), "%s_pkg", g_dir);   /* ux0:data/VitaDrop_pkg */
+
+    snprintf(g_status.current_name, sizeof(g_status.current_name), "Installing %.100s", name);
+    g_status.current_done = 0;
+    g_status.current_total = 0;
+    g_status.installing = 1;
+    g_status.busy = 1;
+    set_message("Installing %.100s...", name);
+
+    VpkInfo info;
+    int res = vpk_install(path, work_dir, VITADROP_TITLE_ID, install_progress, &info);
+
+    g_status.busy = 0;
+    g_status.installing = 0;
+    if (res == VPK_OK) {
+        remove(path);                 /* installed, so the .vpk isn't needed any more */
+        set_message("Installed %.100s", info.title);
+    } else if (res == VPK_ERR_PROMOTE) {
+        set_message("Install failed: %s (0x%08X)", vpk_error_text(res),
+                    (unsigned)info.promoter_result);
+    } else {
+        set_message("Install failed: %s", vpk_error_text(res));
+    }
 }
 
 /* ---------- one browser request ---------- */
@@ -486,6 +552,10 @@ static void handle_client(int fd)
 
     if (strcmp(method, "GET") == 0 && (strcmp(path, "/") == 0 || strncmp(path, "/?", 2) == 0)) {
         send_response(fd, "200 OK", "text/html; charset=utf-8", PAGE_HTML, PAGE_HTML_LEN);
+    } else if (strcmp(method, "GET") == 0 && strncmp(path, "/status", 7) == 0) {
+        char text[200];
+        snprintf(text, sizeof(text), "%s", g_status.message);
+        send_text(fd, "200 OK", text);
     } else if (strcmp(method, "POST") == 0 && strncmp(path, "/upload", 7) == 0) {
         handle_upload(fd, path, head, head + header_len, got - header_len);
     } else {
@@ -565,6 +635,8 @@ static void server_loop(void)
 
             handle_client(client);
             close(client);
+
+            if (g_pending_install[0]) run_pending_install();
         }
 
         if (g_listen_fd == fd) {
@@ -598,13 +670,14 @@ int server_start(const char *save_dir, int port)
     g_port = port;
     g_keep_running = 1;
     memset(&g_status, 0, sizeof(g_status));
+    g_status.auto_install = g_auto_install;
     set_message("Starting...");
 
     mkdir(g_dir, 0777);   /* fine if it already exists */
 
 #ifdef __vita__
     SceUID thid = sceKernelCreateThread("vitadrop_server", server_thread,
-                                        0x10000100, 0x10000, 0, 0, NULL);
+                                        0x10000100, 0x40000, 0, 0, NULL);
     if (thid < 0) return -1;
     sceKernelStartThread(thid, 0, NULL);
 #else
@@ -623,6 +696,12 @@ void server_stop(void)
         close(g_listen_fd);
         g_listen_fd = -1;
     }
+}
+
+void server_set_auto_install(int on)
+{
+    g_auto_install = on ? 1 : 0;
+    g_status.auto_install = g_auto_install;
 }
 
 void server_get_status(ServerStatus *out)

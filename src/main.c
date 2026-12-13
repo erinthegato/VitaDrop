@@ -6,7 +6,8 @@
  * 3. Shows a QR code with the address, e.g. http://192.168.1.25:8080/
  * 4. The phone scans it, opens the page in its browser, and uploads files.
  *
- * Buttons: CIRCLE music on/off, TRIANGLE screen off, START exit.
+ * Buttons: SQUARE auto-install on/off, CIRCLE music on/off, TRIANGLE screen off,
+ * START exit.
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -18,6 +19,7 @@
 #include <psp2/net/netctl.h>
 #include <psp2/power.h>
 #include <psp2/sysmodule.h>
+#include <sys/stat.h>
 #include <vita2d.h>
 
 #include "qrcodegen.h"
@@ -29,6 +31,29 @@
 #define PORT       8080
 #define SAVE_DIR   "ux0:data/VitaDrop"
 #define NET_MEMORY (1 * 1024 * 1024)
+
+/* If this file exists, auto-install is on. It's remembered between launches. */
+#define AUTO_INSTALL_FILE SAVE_DIR "/.autoinstall"
+
+static int auto_install_saved(void)
+{
+    struct stat st;
+    return stat(AUTO_INSTALL_FILE, &st) == 0;
+}
+
+static void save_auto_install(int on)
+{
+    if (on) {
+        mkdir(SAVE_DIR, 0777);
+        FILE *f = fopen(AUTO_INSTALL_FILE, "w");
+        if (f) {
+            fputs("Delete this file to turn off auto-install, or press SQUARE in VitaDrop.\n", f);
+            fclose(f);
+        }
+    } else {
+        remove(AUTO_INSTALL_FILE);
+    }
+}
 
 static void start_network(void)
 {
@@ -67,6 +92,7 @@ int main(void)
     start_network();
     music_start();
     mdns_start();
+    server_set_auto_install(auto_install_saved());
 
     char ip[32] = "";
     char url[64] = "";
@@ -103,6 +129,11 @@ int main(void)
         } else {
             if (pressed & SCE_CTRL_START) break;
             if (pressed & SCE_CTRL_CIRCLE) music_set_enabled(!music_is_enabled());
+            if (pressed & SCE_CTRL_SQUARE) {
+                int on = !auto_install_saved();
+                save_auto_install(on);
+                server_set_auto_install(on);
+            }
             if ((pressed & SCE_CTRL_TRIANGLE) && ip[0]) {
                 scePowerRequestDisplayOff();
                 screen_off = 1;

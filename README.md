@@ -125,10 +125,44 @@ The first time you use it, allow the shortcut to connect and to find devices on 
 
 Files without an extension (like photos from the Share menu) get the right one added automatically, such as `.jpg` or `.mov`.
 
+### Auto-install .vpk files
+
+VitaDrop can install apps for you. Press **SQUARE** on the Vita so the button at the bottom says **Install: On**. From then on, every `.vpk` you send is installed straight away, just like installing it in VitaShell, and the `.vpk` is deleted afterwards to save space. The screen shows **Installed** and the app's name when it's done. A newer build installs over the old one and keeps your save data.
+
+VitaDrop remembers the setting. Press **SQUARE** again to turn it off. Other files are saved as usual either way.
+
+While it's on, anyone on the same Wi-Fi could install an app on your Vita, so only turn it on at home.
+
+The address `http://vitadrop.local:8080/status` answers with one line saying what happened last (for example `Installed LSPDFR: Vita Edition`). If you ask for it while an install is running, it waits until the install is done, so a shortcut can use it to tell you the result.
+
+### "Install latest game build" shortcut
+
+This iPhone shortcut downloads the newest `.vpk` from a GitHub release, sends it to VitaDrop and tells you when it's installed. It's set up for `erinthegato/LSPDFR-Vita-Edition`; change the address in step 1 for another repo.
+
+Because that repo is private, the shortcut needs a GitHub token that can only read it:
+
+1. On github.com, go to **Settings > Developer settings > Personal access tokens > Fine-grained tokens > Generate new token**.
+2. Name it `Vita shortcut`, pick an expiry date, and under **Repository access** choose **Only select repositories** and pick the game repo.
+3. Under **Permissions > Repository permissions**, set **Contents** to **Read-only**. Click **Generate token** and copy it.
+
+In the **Shortcuts** app, tap **+**, rename the shortcut **Install latest build**, then add these actions in order (search for each name at the bottom). Wherever it says `TOKEN`, paste your token, so the value reads `Bearer ` (with the space) followed by the token.
+
+1. **Get Contents of URL**: `https://api.github.com/repos/erinthegato/LSPDFR-Vita-Edition/releases/latest`. Tap the arrow, add header `Authorization` = `Bearer TOKEN`, and header `Accept` = `application/vnd.github+json`.
+2. **Get Dictionary Value**: get **Value** for key `assets`.
+3. **Get Item from List**: **First Item**.
+4. **Get Dictionary Value**: get **Value** for key `url`.
+5. **Get Contents of URL**: tap **URL** and choose **Dictionary Value**. Add header `Authorization` = `Bearer TOKEN`, and header `Accept` = `application/octet-stream`.
+6. **Get Contents of URL**: `http://vitadrop.local:8080/upload`. Method **POST**. Header `X-File-Name` = `game.vpk`. Request Body **File**, and choose **Contents of URL** (the file from step 5).
+7. **Get Contents of URL**: `http://vitadrop.local:8080/status`.
+8. **Show Notification**: tap **Hello World!** and choose **Contents of URL**.
+
+Open VitaDrop on the Vita (with **Install: On**), then run the shortcut.
+
 ### Buttons
 
 | Button | What it does |
 |---|---|
+| **SQUARE** | Auto-install `.vpk` files on / off |
 | **CIRCLE** | Music on / off |
 | **TRIANGLE** | Screen off (transfers keep going) |
 | **START** | Exit |
@@ -162,10 +196,18 @@ While VitaDrop is open, the Vita won't go to sleep by itself, so close the app w
 | `src/music.c` | The background music: a tiny synthesizer and the song's notes |
 | `src/mdns.c` | Answers `vitadrop.local` on the network so the shortcut can find the Vita |
 | `src/server.c` | The small web server that serves the upload page and saves files |
+| `src/vpk_install.c` | Installs a received `.vpk` (unzips it, writes `head.bin`, asks the Vita to install it) |
+| `src/sha1.c` | A small SHA-1, used to sign `head.bin` |
+| `tools/head_bin.cmake` | Downloads VitaShell's `head.bin` template at build time |
+| `tests/` | Tests for the installer that run on a normal computer: `sh tests/run_tests.sh` |
 | `web/index.html` | The upload page your iPhone sees |
 | `src/page_html.h` | `web/index.html` turned into C code. After editing the page, regenerate it with `python3 tools/embed_html.py` |
 | `sce_sys/` | The app icon and LiveArea images |
 
 ## Security note
 
-While VitaDrop is open, anyone on the same Wi-Fi network can upload files to the Vita (uploads only, so they can't read or delete anything). Close the app when you're done, and avoid using it on public Wi-Fi.
+While VitaDrop is open, anyone on the same Wi-Fi network can upload files to the Vita (uploads only, so they can't read or delete anything). With auto-install on, they could also install an app. Close the app when you're done, and avoid using it on public Wi-Fi.
+
+## Credits
+
+Installing `.vpk` files uses the same method as [VitaShell](https://github.com/TheOfficialFloW/VitaShell) by TheFloW, including its `head.bin` template, which is downloaded when the app is built. VitaShell is licensed under the GPL-3.0.

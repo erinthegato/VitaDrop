@@ -74,7 +74,7 @@ static void text_centered(vita2d_pgf *font, float cx, float y, unsigned int c,
 }
 
 /* Pinstriped background, white title bar on top, button bar at the bottom. */
-static void frame(vita2d_pgf *font, int show_screen_off, int music_on)
+static void frame(vita2d_pgf *font, int show_screen_off, int music_on, int auto_install)
 {
     for (int y = 0; y < SCREEN_H; y += 8)
         vita2d_draw_rectangle(0, y, SCREEN_W, 3, STRIPE);
@@ -99,6 +99,11 @@ static void frame(vita2d_pgf *font, int show_screen_off, int music_on)
     const char *music_label = music_on ? "CIRCLE  Music: On" : "CIRCLE  Music: Off";
     x -= 14 + pill_width(font, music_label);
     pill_button(font, x, 500, music_label);
+    if (auto_install >= 0) {
+        const char *install_label = auto_install ? "SQUARE  Install: On" : "SQUARE  Install: Off";
+        x -= 14 + pill_width(font, install_label);
+        pill_button(font, x, 500, install_label);
+    }
 }
 
 /* Draws the QR code centred inside a square box. */
@@ -134,7 +139,7 @@ static void format_size(uint64_t bytes, char *out, size_t size)
 
 void ui_draw_waiting(vita2d_pgf *font, int music_on)
 {
-    frame(font, 0, music_on);
+    frame(font, 0, music_on, -1);
     card(230, 150, 500, 250);
 
     /* a little Wi-Fi symbol made of arcs (circles masked by white) */
@@ -156,7 +161,7 @@ void ui_draw_main(vita2d_pgf *font, const char *url, const uint8_t *qr, int have
                   int shortcut_ready)
 {
     char line[200], size_text[32];
-    frame(font, 1, music_on);
+    frame(font, 1, music_on, st->auto_install);
 
     /* left card: QR code */
     card(30, 92, 390, 384);
@@ -211,7 +216,10 @@ void ui_draw_main(vita2d_pgf *font, const char *url, const uint8_t *qr, int have
         vita2d_pgf_draw_text(font, x + (st->files_received ? 22 : 0), 397, color, 0.9f, line);
     }
 
-    if (shortcut_ready) {
+    if (st->auto_install) {
+        vita2d_draw_fill_circle(x + 5, 433, 5, GREEN);
+        vita2d_pgf_draw_text(font, x + 16, 438, DIM, 0.8f, "Auto-install is on: .vpk files get installed");
+    } else if (shortcut_ready) {
         vita2d_draw_fill_circle(x + 5, 433, 5, SKY);
         vita2d_pgf_draw_text(font, x + 16, 438, DIM, 0.8f, "Share-menu shortcut: vitadrop.local");
     }

@@ -14,7 +14,7 @@ include("$ENV{VITASDK}/share/vita.cmake" REQUIRED)
 
 set(VITA_APP_NAME "VitaDrop")
 set(VITA_TITLEID  "VDRP00001")
-set(VITA_VERSION  "01.00")
+set(VITA_VERSION  "01.10")
 
 set(CMAKE_C_STANDARD 99)
 set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -O2 -Wall")
@@ -27,16 +27,33 @@ FetchContent_Declare(qrcodegen
 )
 FetchContent_MakeAvailable(qrcodegen)
 
+# Download VitaShell's head.bin template (needed to install .vpk files) and turn
+# it into src code. See tools/head_bin.cmake.
+set(HEAD_BIN_H ${CMAKE_BINARY_DIR}/generated/head_bin.h)
+file(MAKE_DIRECTORY ${CMAKE_BINARY_DIR}/generated)
+if(NOT EXISTS ${HEAD_BIN_H})
+  execute_process(
+    COMMAND ${CMAKE_COMMAND} -DOUT=${HEAD_BIN_H} -P ${CMAKE_SOURCE_DIR}/tools/head_bin.cmake
+    RESULT_VARIABLE head_bin_result)
+  if(NOT head_bin_result EQUAL 0)
+    message(FATAL_ERROR "Could not make head_bin.h")
+  endif()
+endif()
+
 add_executable(${PROJECT_NAME}
   src/main.c
   src/server.c
   src/ui.c
   src/music.c
   src/mdns.c
+  src/vpk_install.c
+  src/sha1.c
   ${qrcodegen_SOURCE_DIR}/c/qrcodegen.c
 )
 
-target_include_directories(${PROJECT_NAME} PRIVATE src ${qrcodegen_SOURCE_DIR}/c)
+target_include_directories(${PROJECT_NAME} PRIVATE src ${qrcodegen_SOURCE_DIR}/c
+                           ${CMAKE_BINARY_DIR}/generated)
+target_compile_definitions(${PROJECT_NAME} PRIVATE VITADROP_TITLE_ID="${VITA_TITLEID}")
 
 target_link_libraries(${PROJECT_NAME}
   vita2d
@@ -54,6 +71,7 @@ target_link_libraries(${PROJECT_NAME}
   ScePower_stub
   SceAudio_stub
   SceLibKernel_stub
+  ScePromoterUtil_stub
   freetype
   png
   jpeg
