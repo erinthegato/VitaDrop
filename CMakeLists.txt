@@ -19,6 +19,10 @@ set(VITA_VERSION  "01.10")
 set(CMAKE_C_STANDARD 99)
 set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -Wl,-q -O2 -Wall")
 
+# Leave room after the code for the tables vita-elf-create adds. Without it the
+# build can fail with "Cannot allocate ... bytes for SCE data at end of segment 0".
+set(CMAKE_EXE_LINKER_FLAGS "${CMAKE_EXE_LINKER_FLAGS} -Wl,--defsym=__sce_headroom=0x4000")
+
 # Download the QR code library (Nayuki's "QR Code generator", MIT licence) at build time.
 include(FetchContent)
 FetchContent_Declare(qrcodegen
