@@ -17,7 +17,7 @@ set(VITA_TITLEID  "VDRP00001")
 set(VITA_VERSION  "01.10")
 
 set(CMAKE_C_STANDARD 99)
-set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -O2 -Wall")
+set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -Wl,-q -O2 -Wall")
 
 # Download the QR code library (Nayuki's "QR Code generator", MIT licence) at build time.
 include(FetchContent)
