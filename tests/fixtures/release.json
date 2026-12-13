@@ -1,0 +1,23 @@
+{
+  "url": "https://api.github.com/repos/someone/my-game/releases/1",
+  "tag_name": "v0.2",
+  "name": "Build 0.2",
+  "assets": [
+    {
+      "url": "https://api.github.com/repos/someone/my-game/releases/assets/11",
+      "name": "notes.txt",
+      "size": 120
+    },
+    {
+      "url": "https://evil.example.com/game.vpk",
+      "name": "wrong-host.vpk",
+      "size": 5
+    },
+    {
+      "url": "https://api.github.com/repos/someone/my-game/releases/assets/12",
+      "name": "My-Game.VPK",
+      "size": 532322,
+      "browser_download_url": "https://github.com/someone/my-game/releases/download/v0.2/My-Game.VPK"
+    }
+  ]
+}

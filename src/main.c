@@ -6,8 +6,11 @@
  * 3. Shows a QR code with the address, e.g. http://192.168.1.25:8080/
  * 4. The phone scans it, opens the page in its browser, and uploads files.
  *
- * Buttons: SQUARE auto-install on/off, CIRCLE music on/off, TRIANGLE screen off,
- * START exit.
+ * 5. If set up on the web page, checks GitHub for a new game build. SELECT
+ *    downloads and installs it over Wi-Fi (see github_update.c).
+ *
+ * Buttons: SELECT game update, SQUARE auto-install on/off, CIRCLE music on/off,
+ * TRIANGLE screen off, START exit.
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -27,6 +30,11 @@
 #include "music.h"
 #include "server.h"
 #include "ui.h"
+#include "github_update.h"
+
+#ifndef VITADROP_TITLE_ID
+#define VITADROP_TITLE_ID "VDRP00001"
+#endif
 
 #define PORT       8080
 #define SAVE_DIR   "ux0:data/VitaDrop"
@@ -93,6 +101,7 @@ int main(void)
     music_start();
     mdns_start();
     server_set_auto_install(auto_install_saved());
+    gh_start(SAVE_DIR, VITADROP_TITLE_ID);
 
     char ip[32] = "";
     char url[64] = "";
@@ -134,6 +143,12 @@ int main(void)
                 save_auto_install(on);
                 server_set_auto_install(on);
             }
+            if ((pressed & SCE_CTRL_SELECT) && ip[0]) {
+                GhStatus g;
+                gh_get_status(&g);
+                if (g.state == GH_AVAILABLE) gh_update();   /* download and install */
+                else gh_check();                            /* look for a new build */
+            }
             if ((pressed & SCE_CTRL_TRIANGLE) && ip[0]) {
                 scePowerRequestDisplayOff();
                 screen_off = 1;
@@ -156,6 +171,7 @@ int main(void)
                 if (!server_started) {
                     server_start(SAVE_DIR, PORT);
                     server_started = 1;
+                    gh_check();        /* look for a new game build once Wi-Fi is up */
                 }
             } else {
                 ip[0] = '\0';   /* show the "Waiting for Wi-Fi" screen */
@@ -165,6 +181,8 @@ int main(void)
 
         ServerStatus st;
         server_get_status(&st);
+        GhStatus gh;
+        gh_get_status(&gh);
 
         vita2d_start_drawing();
         vita2d_clear_screen();
@@ -172,13 +190,14 @@ int main(void)
         if (!ip[0])
             ui_draw_waiting(font, music_is_enabled());
         else
-            ui_draw_main(font, url, qr, have_qr, &st, SAVE_DIR, music_is_enabled(),
+            ui_draw_main(font, url, qr, have_qr, &st, &gh, SAVE_DIR, music_is_enabled(),
                          mdns_is_active());
 
         vita2d_end_drawing();
         vita2d_swap_buffers();
     }
 
+    gh_stop();
     server_stop();
     music_stop();
     mdns_stop();

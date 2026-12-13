@@ -27,6 +27,7 @@ typedef void (*VpkProgress)(uint64_t done, uint64_t total);
 #define VPK_ERR_SELF       -8   /* it's VitaDrop itself, which can't replace itself */
 #define VPK_ERR_PROMOTE    -9   /* the Vita's installer said no */
 #define VPK_ERR_MEMORY    -10
+#define VPK_ERR_BUSY      -11   /* another install is already running */
 
 typedef struct {
     char title_id[12];      /* e.g. "LSPD00001" */

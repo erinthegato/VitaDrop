@@ -27,6 +27,16 @@ FetchContent_Declare(qrcodegen
 )
 FetchContent_MakeAvailable(qrcodegen)
 
+# cJSON (MIT licence) reads GitHub's answers. Only its source file is used.
+FetchContent_Declare(cjson
+  URL https://github.com/DaveGamble/cJSON/archive/refs/tags/v1.7.18.tar.gz
+  DOWNLOAD_EXTRACT_TIMESTAMP TRUE
+)
+FetchContent_GetProperties(cjson)
+if(NOT cjson_POPULATED)
+  FetchContent_Populate(cjson)
+endif()
+
 # Download VitaShell's head.bin template (needed to install .vpk files) and turn
 # it into src code. See tools/head_bin.cmake.
 set(HEAD_BIN_H ${CMAKE_BINARY_DIR}/generated/head_bin.h)
@@ -40,6 +50,16 @@ if(NOT EXISTS ${HEAD_BIN_H})
   endif()
 endif()
 
+# The root certificates for talking to GitHub securely (see certs/README.md).
+execute_process(
+  COMMAND ${CMAKE_COMMAND} -DIN=${CMAKE_SOURCE_DIR}/certs/roots.pem
+          -DOUT=${CMAKE_BINARY_DIR}/generated/ca_roots.h -DNAME=CA_ROOTS
+          -P ${CMAKE_SOURCE_DIR}/tools/embed_file.cmake
+  RESULT_VARIABLE ca_result)
+if(NOT ca_result EQUAL 0)
+  message(FATAL_ERROR "Could not make ca_roots.h")
+endif()
+
 add_executable(${PROJECT_NAME}
   src/main.c
   src/server.c
@@ -48,14 +68,19 @@ add_executable(${PROJECT_NAME}
   src/mdns.c
   src/vpk_install.c
   src/sha1.c
+  src/github_update.c
   ${qrcodegen_SOURCE_DIR}/c/qrcodegen.c
+  ${cjson_SOURCE_DIR}/cJSON.c
 )
 
 target_include_directories(${PROJECT_NAME} PRIVATE src ${qrcodegen_SOURCE_DIR}/c
-                           ${CMAKE_BINARY_DIR}/generated)
+                           ${cjson_SOURCE_DIR} ${CMAKE_BINARY_DIR}/generated)
 target_compile_definitions(${PROJECT_NAME} PRIVATE VITADROP_TITLE_ID="${VITA_TITLEID}")
 
 target_link_libraries(${PROJECT_NAME}
+  curl
+  ssl
+  crypto
   vita2d
   SceDisplay_stub
   SceGxm_stub

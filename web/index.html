@@ -93,6 +93,16 @@
     background: #e8f5fb; color: var(--sky-dark); border-radius: 6px; padding: 1px 6px;
     font-family: ui-monospace, Menlo, monospace; font-size: 13px; word-break: break-all;
   }
+  .field { display: block; font-size: 14px; font-weight: 700; margin: 14px 0 6px; }
+  .input {
+    width: 100%; font: inherit; font-size: 16px; color: var(--text); padding: 12px 14px;
+    border: 2px solid var(--border); border-radius: 14px; background: #f8fcfe;
+  }
+  .input:focus { outline: none; border-color: var(--sky); }
+  #ghsave { margin-top: 18px; width: 100%; }
+  #ghmsg { margin-top: 12px; font-size: 14px; color: var(--dim); }
+  #ghmsg.ok { color: var(--green); font-weight: 600; }
+  #ghmsg.err { color: var(--red); font-weight: 600; }
 </style>
 </head>
 <body>
@@ -172,6 +182,29 @@
       <p style="margin-top:14px"><b>Not working?</b> Some routers block <code>vitadrop.local</code>. Replace it with the address under the QR code on the Vita and keep <code>upload</code> at the end, for example <code>http://192.168.1.25:8080/upload</code>. If Send to Vita isn't in the Share menu, scroll to the bottom of it, tap <b>Edit Actions</b> and turn it on.</p>
     </div>
   </details>
+  <details class="card" id="gh">
+    <summary>Game updates from GitHub</summary>
+    <div class="steps">
+      <p>Set this up once. After that, the Vita downloads and installs new game builds by itself: press <b>SELECT</b> in VitaDrop.</p>
+      <label class="field" for="ghrepo">GitHub repo (owner/name)</label>
+      <input class="input" id="ghrepo" placeholder="erinthegato/LSPDFR-Vita-Edition" autocapitalize="off" autocorrect="off" spellcheck="false">
+      <label class="field" for="ghtoken">Access token</label>
+      <input class="input" id="ghtoken" type="password" placeholder="github_pat_..." autocapitalize="off" autocorrect="off" spellcheck="false">
+      <p class="s" style="margin:6px 0 0">Only needed if the repo is private. Leave it empty to keep the token that's already saved.</p>
+      <button class="btn" id="ghsave">Save and check for updates</button>
+      <div id="ghmsg"></div>
+
+      <div class="part">How to make a token (private repos only)</div>
+      <ol>
+        <li>On github.com, open your picture &rarr; <b>Settings</b> &rarr; <b>Developer settings</b> &rarr; <b>Personal access tokens</b> &rarr; <b>Fine-grained tokens</b>.</li>
+        <li>Tap <b>Generate new token</b>. Name it <b>VitaDrop</b>.</li>
+        <li><b>Repository access:</b> choose <b>Only select repositories</b> and pick the game repo.</li>
+        <li><b>Permissions:</b> set <b>Contents</b> to <b>Read-only</b>. Nothing else.</li>
+        <li>Tap <b>Generate token</b>, copy it, and paste it above.</li>
+      </ol>
+      <p style="margin-top:12px">The token is saved on the Vita's memory card in <code>ux0:data/VitaDrop/.github</code>. It can only read this one repo.</p>
+    </div>
+  </details>
   <p class="hint">Saved on the Vita in ux0:data/VitaDrop/<br>Keep this page open until every file says "Saved".</p>
 </main>
 <script>
@@ -224,6 +257,53 @@
       xhr.send(file);
     });
   }
+
+  // Game update settings.
+  const ghRepo = document.getElementById('ghrepo');
+  const ghToken = document.getElementById('ghtoken');
+  const ghMsg = document.getElementById('ghmsg');
+
+  function showGh(text, kind) { ghMsg.textContent = text; ghMsg.className = kind || ''; }
+
+  async function loadGh() {
+    try {
+      const r = await fetch('/github');
+      const g = await r.json();
+      if (g.repo) ghRepo.value = g.repo;
+      if (g.token_set) ghToken.placeholder = 'Saved (leave empty to keep it)';
+      if (g.repo) showGh(g.message);
+    } catch (e) {}
+  }
+
+  document.getElementById('ghsave').onclick = async () => {
+    const repo = ghRepo.value.trim() || ghRepo.placeholder;
+    const body = 'repo=' + encodeURIComponent(repo) + '&token=' + encodeURIComponent(ghToken.value.trim());
+    showGh('Saving...');
+    try {
+      const r = await fetch('/github', {
+        method: 'POST', body,
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' }
+      });
+      if (!r.ok) { showGh(await r.text(), 'err'); return; }
+      ghToken.value = '';
+      ghToken.placeholder = 'Saved (leave empty to keep it)';
+      ghRepo.value = repo;
+      showGh('Saved. Checking GitHub...', 'ok');
+      // Show what the Vita found.
+      for (let i = 0; i < 20; i++) {
+        await new Promise(w => setTimeout(w, 1000));
+        const g = await (await fetch('/github')).json();
+        if (!/Checking|Saved/.test(g.message)) {
+          showGh(g.message + (/ready to install/.test(g.message) ? ' Press SELECT on the Vita.' : ''),
+                 /wrong|No release|error|Can't|said no|no \.vpk|Couldn't|wasn't/.test(g.message) ? 'err' : 'ok');
+          break;
+        }
+      }
+    } catch (e) {
+      showGh('Connection lost. Is VitaDrop still open?', 'err');
+    }
+  };
+  loadGh();
 </script>
 </body>
 </html>

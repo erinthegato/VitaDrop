@@ -440,8 +440,29 @@ static int promote(const char *app_dir)
 
 /* ---------- the whole thing ---------- */
 
+static int install_steps(const char *vpk_path, const char *work_dir, const char *own_title_id,
+                         VpkProgress progress, VpkInfo *info);
+
+/*
+ * Only one install at a time: the web server and the GitHub updater both
+ * install, and they share the same work folder.
+ */
+static volatile int g_install_busy = 0;
+
 int vpk_install(const char *vpk_path, const char *work_dir, const char *own_title_id,
                 VpkProgress progress, VpkInfo *info)
+{
+    if (__sync_lock_test_and_set(&g_install_busy, 1)) {
+        memset(info, 0, sizeof(*info));
+        return VPK_ERR_BUSY;
+    }
+    int res = install_steps(vpk_path, work_dir, own_title_id, progress, info);
+    __sync_lock_release(&g_install_busy);
+    return res;
+}
+
+static int install_steps(const char *vpk_path, const char *work_dir, const char *own_title_id,
+                         VpkProgress progress, VpkInfo *info)
 {
     memset(info, 0, sizeof(*info));
 
@@ -489,6 +510,7 @@ const char *vpk_error_text(int code)
     case VPK_ERR_SELF:     return "VitaDrop can't replace itself; use VitaShell";
     case VPK_ERR_PROMOTE:  return "the Vita's installer refused it";
     case VPK_ERR_MEMORY:   return "out of memory";
+    case VPK_ERR_BUSY:     return "another install is running, try again";
     default:               return "unknown error";
     }
 }

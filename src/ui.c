@@ -26,6 +26,7 @@
 #define TEXT     RGBA8(68, 76, 86, 255)
 #define DIM      RGBA8(140, 150, 161, 255)
 #define GREEN    RGBA8(70, 180, 70, 255)
+#define RED      RGBA8(226, 85, 85, 255)
 
 /* ---------- shapes ---------- */
 
@@ -156,9 +157,29 @@ void ui_draw_waiting(vita2d_pgf *font, int music_on)
     text_centered(font, 480, 362, DIM, 0.9f, "Settings > Network > Wi-Fi Settings");
 }
 
+/* A label, a percentage and a progress bar (percent -1: still working, size unknown). */
+static void progress(vita2d_pgf *font, float x, float w, const char *label, int percent)
+{
+    char line[64];
+    snprintf(line, sizeof(line), "%.34s", label);
+    vita2d_pgf_draw_text(font, x, 382, TEXT, 0.9f, line);
+    if (percent >= 0) {
+        snprintf(line, sizeof(line), "%d%%", percent);
+        vita2d_pgf_draw_text(font, x + w - vita2d_pgf_text_width(font, 0.9f, line), 382,
+                             SKY_DARK, 0.9f, line);
+    }
+    round_rect(x, 394, w, 18, 9, TRACK);
+    float fill = percent >= 0 ? w * percent / 100.0f : 0;
+    if (fill > 0 && fill < 18) fill = 18;
+    if (fill > 0) {
+        round_rect(x, 394, fill, 18, 9, SKY);
+        round_rect(x + 4, 396, fill - 8 > 0 ? fill - 8 : 0, 6, 3, SKY_LITE);
+    }
+}
+
 void ui_draw_main(vita2d_pgf *font, const char *url, const uint8_t *qr, int have_qr,
-                  const ServerStatus *st, const char *save_dir, int music_on,
-                  int shortcut_ready)
+                  const ServerStatus *st, const GhStatus *gh, const char *save_dir,
+                  int music_on, int shortcut_ready)
 {
     char line[200], size_text[32];
     frame(font, 1, music_on, st->auto_install);
@@ -192,22 +213,14 @@ void ui_draw_main(vita2d_pgf *font, const char *url, const uint8_t *qr, int have
 
     vita2d_draw_rectangle(x, 350, w, 2, STRIPE);
 
-    /* current transfer or last message */
+    /* current transfer, game update, or last message */
+    int gh_busy = gh->state == GH_DOWNLOADING || gh->state == GH_INSTALLING;
     if (st->busy && st->current_total > 0) {
         int percent = (int)(st->current_done * 100 / st->current_total);
-        snprintf(line, sizeof(line), "%.30s", st->current_name);
-        vita2d_pgf_draw_text(font, x, 382, TEXT, 0.9f, line);
-        snprintf(line, sizeof(line), "%d%%", percent);
-        vita2d_pgf_draw_text(font, x + w - vita2d_pgf_text_width(font, 0.9f, line), 382,
-                             SKY_DARK, 0.9f, line);
-
-        round_rect(x, 394, w, 18, 9, TRACK);
-        float fill = w * percent / 100.0f;
-        if (fill > 0 && fill < 18) fill = 18;
-        if (fill > 0) {
-            round_rect(x, 394, fill, 18, 9, SKY);
-            round_rect(x + 4, 396, fill - 8 > 0 ? fill - 8 : 0, 6, 3, SKY_LITE);
-        }
+        progress(font, x, w, st->current_name, percent);
+    } else if (gh_busy && !st->busy) {
+        int percent = gh->total ? (int)(gh->done * 100 / gh->total) : -1;
+        progress(font, x, w, gh->message, percent);
     } else {
         unsigned int color = st->files_received ? GREEN : DIM;
         if (st->files_received)
@@ -216,7 +229,39 @@ void ui_draw_main(vita2d_pgf *font, const char *url, const uint8_t *qr, int have
         vita2d_pgf_draw_text(font, x + (st->files_received ? 22 : 0), 397, color, 0.9f, line);
     }
 
-    if (st->auto_install) {
+    if (gh->state != GH_NOT_SET_UP) {
+        unsigned int dot = SKY;
+        switch (gh->state) {
+        case GH_AVAILABLE:
+            snprintf(line, sizeof(line), "Game update %.20s ready: press SELECT", gh->latest_tag);
+            dot = GREEN;
+            break;
+        case GH_UP_TO_DATE:
+            snprintf(line, sizeof(line), "Game %.20s is up to date (SELECT: check)", gh->latest_tag);
+            dot = GREEN;
+            break;
+        case GH_DONE:
+            snprintf(line, sizeof(line), "%.52s", gh->message);
+            dot = GREEN;
+            break;
+        case GH_ERROR:
+            snprintf(line, sizeof(line), "%.52s", gh->message);
+            dot = RED;
+            break;
+        case GH_CHECKING:
+            snprintf(line, sizeof(line), "Checking GitHub for game updates...");
+            break;
+        case GH_DOWNLOADING:
+        case GH_INSTALLING:
+            snprintf(line, sizeof(line), "Updating the game, keep VitaDrop open");
+            break;
+        default:
+            snprintf(line, sizeof(line), "SELECT: check GitHub for game updates");
+            break;
+        }
+        vita2d_draw_fill_circle(x + 5, 433, 5, dot);
+        vita2d_pgf_draw_text(font, x + 16, 438, dot == RED ? RED : DIM, 0.8f, line);
+    } else if (st->auto_install) {
         vita2d_draw_fill_circle(x + 5, 433, 5, GREEN);
         vita2d_pgf_draw_text(font, x + 16, 438, DIM, 0.8f, "Auto-install is on: .vpk files get installed");
     } else if (shortcut_ready) {

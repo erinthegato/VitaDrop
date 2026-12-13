@@ -5,6 +5,8 @@
  *   GET  /                  -> the upload page (web/index.html)
  *   POST /upload?name=FILE  -> the request body is the file; it is saved to disk
  *   GET  /status            -> one line of text saying what happened last
+ *   GET  /github            -> the game-update settings (never the token itself)
+ *   POST /github            -> saves repo= and token= (a form) and checks GitHub
  *
  * With auto-install on, a received .vpk is installed after the phone gets its
  * answer (see run_pending_install). A /status request that arrives during the
@@ -16,6 +18,7 @@
 #include "server.h"
 #include "page_html.h"
 #include "vpk_install.h"
+#include "github_update.h"
 
 #include <ctype.h>
 #include <errno.h>
@@ -522,6 +525,81 @@ static void run_pending_install(void)
     }
 }
 
+/* ---------- game-update settings ---------- */
+
+/* Copies text into out as a JSON string body (quotes and control characters escaped). */
+static void json_escape(const char *text, char *out, size_t size)
+{
+    size_t o = 0;
+    for (const unsigned char *p = (const unsigned char *)text; *p && o + 7 < size; p++) {
+        if (*p == '"' || *p == '\\') { out[o++] = '\\'; out[o++] = (char)*p; }
+        else if (*p < 32) o += (size_t)snprintf(out + o, size - o, "\\u%04x", *p);
+        else out[o++] = (char)*p;
+    }
+    out[o] = '\0';
+}
+
+static void send_github_settings(int fd)
+{
+    char repo[100], repo_json[220], msg_json[340], body[700];
+    int has_token = 0;
+    GhStatus gs;
+    gh_get_config(repo, sizeof(repo), &has_token);
+    gh_get_status(&gs);
+    json_escape(repo, repo_json, sizeof(repo_json));
+    json_escape(gs.message, msg_json, sizeof(msg_json));
+    snprintf(body, sizeof(body), "{\"repo\":\"%s\",\"token_set\":%s,\"message\":\"%s\"}",
+             repo_json, has_token ? "true" : "false", msg_json);
+    send_response(fd, "200 OK", "application/json", body, strlen(body));
+}
+
+/* The page's settings form: repo=owner/name&token=... (token may be left empty). */
+static void handle_github_save(int fd, const char *headers, const char *already, size_t already_len)
+{
+    char value[64], form[1100], repo[120] = "", token[300] = "";
+    if (!get_header(headers, "Content-Length", value, sizeof(value))) {
+        send_text(fd, "411 Length Required", "Missing size");
+        return;
+    }
+    long length = strtol(value, NULL, 10);
+    if (length <= 0 || length > 1000) {
+        send_text(fd, "413 Payload Too Large", "Too long");
+        return;
+    }
+    form[0] = '?';               /* so get_query_value can read it like an address */
+    size_t got = already_len < (size_t)length ? already_len : (size_t)length;
+    memcpy(form + 1, already, got);
+    while (got < (size_t)length) {
+        ssize_t n = recv(fd, form + 1 + got, (size_t)length - got, 0);
+        if (n <= 0) return;
+        got += (size_t)n;
+    }
+    form[1 + got] = '\0';
+
+    get_query_value(form, "repo", repo, sizeof(repo));
+    get_query_value(form, "token", token, sizeof(token));
+    /* People often paste a whole link; keep just owner/name. */
+    const char *r = repo;
+    if (strncmp(r, "https://", 8) == 0) r += 8;
+    if (strncmp(r, "github.com/", 11) == 0) r += 11;
+    char clean[120];
+    snprintf(clean, sizeof(clean), "%s", r);
+    size_t n = strlen(clean);
+    while (n && (clean[n - 1] == '/' || clean[n - 1] == ' ')) clean[--n] = '\0';
+    if (n > 4 && strcmp(clean + n - 4, ".git") == 0) clean[n - 4] = '\0';
+    char *t = token;
+    while (*t == ' ') t++;
+    n = strlen(t);
+    while (n && t[n - 1] == ' ') t[--n] = '\0';
+
+    int res = gh_save_config(clean, t);
+    if (res == -1) send_text(fd, "400 Bad Request", "That repo name doesn't look right. Use owner/name.");
+    else if (res == -2) send_text(fd, "400 Bad Request", "That token doesn't look right.");
+    else if (res == -4) send_text(fd, "409 Conflict", "VitaDrop is busy updating. Try again in a minute.");
+    else if (res != 0) send_text(fd, "500 Internal Server Error", "Couldn't save on the memory card.");
+    else send_github_settings(fd);
+}
+
 /* ---------- one browser request ---------- */
 
 static void handle_client(int fd)
@@ -558,6 +636,10 @@ static void handle_client(int fd)
         send_text(fd, "200 OK", text);
     } else if (strcmp(method, "POST") == 0 && strncmp(path, "/upload", 7) == 0) {
         handle_upload(fd, path, head, head + header_len, got - header_len);
+    } else if (strcmp(method, "GET") == 0 && strcmp(path, "/github") == 0) {
+        send_github_settings(fd);
+    } else if (strcmp(method, "POST") == 0 && strcmp(path, "/github") == 0) {
+        handle_github_save(fd, head, head + header_len, got - header_len);
     } else {
         send_text(fd, "404 Not Found", "Not found");
     }
