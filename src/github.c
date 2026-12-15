@@ -8,6 +8,8 @@
  * Works with public repos only, because it doesn't sign in to GitHub.
  * Uses libcurl with OpenSSL. The list of trusted certificates (cacert.pem)
  * is packed into the app, because the Vita's own list is too old for GitHub.
+ * Each certificate is read on its own and handed to OpenSSL, so one it can't
+ * read is skipped instead of breaking the whole list.
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -15,6 +17,10 @@
 #include <strings.h>
 #include <sys/stat.h>
 #include <curl/curl.h>
+#include <openssl/ssl.h>
+#include <openssl/pem.h>
+#include <openssl/x509.h>
+#include <openssl/err.h>
 
 #ifdef __vita__
 #include <psp2/kernel/processmgr.h>
@@ -38,8 +44,8 @@ static int g_index;
 static volatile int g_busy;
 static volatile int g_cancel;
 static GithubStatus g_status;
-static char *g_ca;        /* the trusted certificates, read once from CA_FILE */
-static size_t g_ca_len;
+static STACK_OF(X509) *g_certs;  /* the trusted certificates, read once from CA_FILE */
+static int g_certs_bad;          /* how many in the file OpenSSL couldn't read (skipped) */
 static char g_errbuf[CURL_ERROR_SIZE];
 static FILE *g_log;       /* github_log.txt: curl's own notes about the last try */
 
@@ -157,6 +163,16 @@ static int progress(void *user, curl_off_t dltotal, curl_off_t dlnow,
     return g_cancel ? 1 : 0;
 }
 
+static CURLcode add_certs(CURL *c, void *ctx, void *user)
+{
+    (void)c; (void)user;
+    X509_STORE *store = SSL_CTX_get_cert_store((SSL_CTX *)ctx);
+    for (int i = 0; i < sk_X509_num(g_certs); i++)
+        X509_STORE_add_cert(store, sk_X509_value(g_certs, i));
+    ERR_clear_error();
+    return CURLE_OK;
+}
+
 static CURL *new_request(const char *url)
 {
     CURL *c = curl_easy_init();
@@ -174,10 +190,12 @@ static CURL *new_request(const char *url)
     curl_easy_setopt(c, CURLOPT_NOSIGNAL, 1L);
     curl_easy_setopt(c, CURLOPT_IPRESOLVE, CURL_IPRESOLVE_V4);   /* the Vita has no IPv6 */
     curl_easy_setopt(c, CURLOPT_SSLVERSION, CURL_SSLVERSION_TLSv1_2); /* GitHub needs TLS 1.2+ */
-    if (g_ca) {
-        /* hand curl the certificates from memory, so OpenSSL never has to open app0: itself */
-        struct curl_blob blob = { g_ca, g_ca_len, CURL_BLOB_NOCOPY };
-        curl_easy_setopt(c, CURLOPT_CAINFO_BLOB, &blob);
+    if (g_certs && sk_X509_num(g_certs) > 0) {
+        /* add the certificates ourselves, one by one, so one that the Vita's OpenSSL
+           can't read is skipped instead of failing the whole list */
+        curl_easy_setopt(c, CURLOPT_CAINFO, NULL);
+        curl_easy_setopt(c, CURLOPT_CAPATH, NULL);
+        curl_easy_setopt(c, CURLOPT_SSL_CTX_FUNCTION, add_certs);
     }
 #ifdef CA_FILE
     else curl_easy_setopt(c, CURLOPT_CAINFO, CA_FILE);
@@ -269,7 +287,7 @@ static void explain(CURLcode res, long code, int checking)
         msg = "GitHub's certificate was refused. Check the Vita's date and time.";
         break;
     case CURLE_SSL_CACERT_BADFILE:
-        msg = "The app's certificate list didn't load. Reinstall VitaDrop.";
+        msg = "VitaDrop couldn't load its list of trusted certificates.";
         break;
     case CURLE_SSL_CONNECT_ERROR:
         msg = "The secure connection to GitHub failed.";
@@ -294,6 +312,12 @@ static void explain(CURLcode res, long code, int checking)
 
     if (code >= 400)
         snprintf(g_status.detail, sizeof(g_status.detail), "Web status %ld", code);
+    else if (res == CURLE_PEER_FAILED_VERIFICATION || res == CURLE_SSL_CACERT_BADFILE ||
+             res == CURLE_SSL_CONNECT_ERROR)
+        /* say how many certificates loaded, so a photo tells us if the list is the problem */
+        snprintf(g_status.detail, sizeof(g_status.detail), "curl error %d: %.50s [%d certs, %d skipped]",
+                 (int)res, g_errbuf[0] ? g_errbuf : curl_easy_strerror(res),
+                 g_certs ? sk_X509_num(g_certs) : 0, g_certs_bad);
     else
         snprintf(g_status.detail, sizeof(g_status.detail), "curl error %d: %.70s", (int)res,
                  g_errbuf[0] ? g_errbuf : curl_easy_strerror(res));
@@ -426,7 +450,10 @@ static void *github_thread(void *arg)
 #endif
 
 #ifdef CA_FILE
-/* Reads the trusted certificates packed into the app into memory. */
+/*
+ * Reads the trusted certificates packed into the app. Each one is read on its own,
+ * so a certificate this OpenSSL doesn't understand is skipped, not fatal.
+ */
 static void load_ca(void)
 {
     FILE *f = fopen(CA_FILE, "rb");
@@ -434,16 +461,32 @@ static void load_ca(void)
     fseek(f, 0, SEEK_END);
     long n = ftell(f);
     fseek(f, 0, SEEK_SET);
+    char *buf = NULL;
     if (n > 0 && n < 2 * 1024 * 1024) {
-        g_ca = malloc((size_t)n);
-        if (g_ca && fread(g_ca, 1, (size_t)n, f) == (size_t)n) {
-            g_ca_len = (size_t)n;
-        } else {
-            free(g_ca);
-            g_ca = NULL;
-        }
+        buf = malloc((size_t)n + 1);
+        if (buf && fread(buf, 1, (size_t)n, f) == (size_t)n) buf[n] = '\0';
+        else { free(buf); buf = NULL; }
     }
     fclose(f);
+    if (!buf) return;
+
+    g_certs = sk_X509_new_null();
+    g_certs_bad = 0;
+    const char *BEGIN = "-----BEGIN CERTIFICATE-----", *END = "-----END CERTIFICATE-----";
+    char *p = buf;
+    while (g_certs && (p = strstr(p, BEGIN)) != NULL) {
+        char *e = strstr(p, END);
+        if (!e) break;
+        e += strlen(END);
+        BIO *bio = BIO_new_mem_buf(p, (int)(e - p));
+        X509 *x = bio ? PEM_read_bio_X509(bio, NULL, NULL, NULL) : NULL;
+        if (x) sk_X509_push(g_certs, x);
+        else g_certs_bad++;
+        if (bio) BIO_free(bio);
+        p = e;
+    }
+    ERR_clear_error();
+    free(buf);
 }
 #endif
 
@@ -456,7 +499,7 @@ int github_start(int index)
         curl_ready = 1;
     }
 #ifdef CA_FILE
-    if (!g_ca) load_ca();
+    if (!g_certs) load_ca();
 #endif
 
     g_index = index;
