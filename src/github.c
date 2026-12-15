@@ -10,6 +10,8 @@
  * is packed into the app, because the Vita's own list is too old for GitHub.
  * Each certificate is read on its own and handed to OpenSSL, so one it can't
  * read is skipped instead of breaking the whole list.
+ * OpenSSL has nowhere to get random numbers from on the Vita, so before each
+ * connection it is fed fresh random bytes from the Vita's own hardware.
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -21,11 +23,13 @@
 #include <openssl/pem.h>
 #include <openssl/x509.h>
 #include <openssl/err.h>
+#include <openssl/rand.h>
 
 #ifdef __vita__
 #include <psp2/kernel/processmgr.h>
 #include <psp2/kernel/threadmgr.h>
 #include <psp2/net/netctl.h>
+#include <psp2/kernel/rng.h>
 #define CA_FILE "app0:cacert.pem"
 #else
 #include <pthread.h>
@@ -173,8 +177,29 @@ static CURLcode add_certs(CURL *c, void *ctx, void *user)
     return CURLE_OK;
 }
 
+/* Secure connections need random numbers. OpenSSL can't find any on the Vita
+ * by itself ("Insufficient randomness"), so give it 128 bytes from the Vita's
+ * hardware random number generator. Called before every connection. */
+static int g_rng_ok = -1;   /* -1 not tried yet, 0 failed, 1 worked */
+
+static void seed_random(void)
+{
+#ifdef __vita__
+    unsigned char buf[128];
+    int ok = 1;
+    for (int i = 0; i < (int)sizeof(buf); i += 64)   /* the Vita gives 64 bytes at most per call */
+        if (sceKernelGetRandomNumber(buf + i, 64) < 0) ok = 0;
+    if (ok) RAND_seed(buf, sizeof(buf));
+    memset(buf, 0, sizeof(buf));
+    g_rng_ok = ok && RAND_status() == 1;
+#else
+    g_rng_ok = RAND_status() == 1;
+#endif
+}
+
 static CURL *new_request(const char *url)
 {
+    seed_random();
     CURL *c = curl_easy_init();
     if (!c) return NULL;
     g_errbuf[0] = '\0';
@@ -315,9 +340,10 @@ static void explain(CURLcode res, long code, int checking)
     else if (res == CURLE_PEER_FAILED_VERIFICATION || res == CURLE_SSL_CACERT_BADFILE ||
              res == CURLE_SSL_CONNECT_ERROR)
         /* say how many certificates loaded, so a photo tells us if the list is the problem */
-        snprintf(g_status.detail, sizeof(g_status.detail), "curl error %d: %.50s [%d certs, %d skipped]",
+        snprintf(g_status.detail, sizeof(g_status.detail), "curl error %d: %.40s [%d certs, %d skipped, rng %s]",
                  (int)res, g_errbuf[0] ? g_errbuf : curl_easy_strerror(res),
-                 g_certs ? sk_X509_num(g_certs) : 0, g_certs_bad);
+                 g_certs ? sk_X509_num(g_certs) : 0, g_certs_bad,
+                 g_rng_ok == 1 ? "ok" : g_rng_ok == 0 ? "failed" : "not tried");
     else
         snprintf(g_status.detail, sizeof(g_status.detail), "curl error %d: %.70s", (int)res,
                  g_errbuf[0] ? g_errbuf : curl_easy_strerror(res));
