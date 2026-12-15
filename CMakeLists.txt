@@ -55,6 +55,8 @@ target_link_libraries(${PROJECT_NAME}
   curl
   ssl
   crypto
+  zstd
+  pthread
   vita2d
   SceDisplay_stub
   SceGxm_stub
