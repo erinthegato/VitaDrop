@@ -19,6 +19,7 @@
 #ifdef __vita__
 #include <psp2/kernel/processmgr.h>
 #include <psp2/kernel/threadmgr.h>
+#include <psp2/net/netctl.h>
 #define CA_FILE "app0:cacert.pem"
 #else
 #include <pthread.h>
@@ -37,6 +38,10 @@ static int g_index;
 static volatile int g_busy;
 static volatile int g_cancel;
 static GithubStatus g_status;
+static char *g_ca;        /* the trusted certificates, read once from CA_FILE */
+static size_t g_ca_len;
+static char g_errbuf[CURL_ERROR_SIZE];
+static FILE *g_log;       /* github_log.txt: curl's own notes about the last try */
 
 /* ---------- repo list ---------- */
 
@@ -156,6 +161,8 @@ static CURL *new_request(const char *url)
 {
     CURL *c = curl_easy_init();
     if (!c) return NULL;
+    g_errbuf[0] = '\0';
+    curl_easy_setopt(c, CURLOPT_ERRORBUFFER, g_errbuf);
     curl_easy_setopt(c, CURLOPT_URL, url);
     curl_easy_setopt(c, CURLOPT_USERAGENT, USER_AGENT);
     curl_easy_setopt(c, CURLOPT_FOLLOWLOCATION, 1L);
@@ -165,9 +172,20 @@ static CURL *new_request(const char *url)
     curl_easy_setopt(c, CURLOPT_LOW_SPEED_TIME, 30L);     /* for 30 seconds */
     curl_easy_setopt(c, CURLOPT_FAILONERROR, 1L);
     curl_easy_setopt(c, CURLOPT_NOSIGNAL, 1L);
+    curl_easy_setopt(c, CURLOPT_IPRESOLVE, CURL_IPRESOLVE_V4);   /* the Vita has no IPv6 */
+    curl_easy_setopt(c, CURLOPT_SSLVERSION, CURL_SSLVERSION_TLSv1_2); /* GitHub needs TLS 1.2+ */
+    if (g_ca) {
+        /* hand curl the certificates from memory, so OpenSSL never has to open app0: itself */
+        struct curl_blob blob = { g_ca, g_ca_len, CURL_BLOB_NOCOPY };
+        curl_easy_setopt(c, CURLOPT_CAINFO_BLOB, &blob);
+    }
 #ifdef CA_FILE
-    curl_easy_setopt(c, CURLOPT_CAINFO, CA_FILE);
+    else curl_easy_setopt(c, CURLOPT_CAINFO, CA_FILE);
 #endif
+    if (g_log) {
+        curl_easy_setopt(c, CURLOPT_VERBOSE, 1L);
+        curl_easy_setopt(c, CURLOPT_STDERR, g_log);
+    }
     return c;
 }
 
@@ -223,7 +241,89 @@ static void set_error(const char *msg)
     g_status.state = GH_ERROR;
 }
 
+/*
+ * Turns a failed request into a plain message, and puts the exact reason
+ * (curl's error number and text, or the web status) in detail, so a photo
+ * of the screen tells us what really went wrong.
+ */
+static void explain(CURLcode res, long code, int checking)
+{
+    const char *msg;
+    if (code == 404)
+        msg = "Repo not found. Is it public, and spelled right in github.txt?";
+    else if (code == 403 || code == 429)
+        msg = "GitHub says to wait a bit (too many checks). Try again later.";
+    else if (code >= 400)
+        msg = "GitHub answered with an error. Try again later.";
+    else switch (res) {
+    case CURLE_COULDNT_RESOLVE_HOST:
+        msg = "Couldn't find GitHub's address (DNS). Is the Wi-Fi connected to the internet?";
+        break;
+    case CURLE_COULDNT_CONNECT:
+        msg = "GitHub's server didn't answer. Is the Wi-Fi connected to the internet?";
+        break;
+    case CURLE_OPERATION_TIMEDOUT:
+        msg = "GitHub took too long to answer. Try again.";
+        break;
+    case CURLE_PEER_FAILED_VERIFICATION:
+        msg = "GitHub's certificate was refused. Check the Vita's date and time.";
+        break;
+    case CURLE_SSL_CACERT_BADFILE:
+        msg = "The app's certificate list didn't load. Reinstall VitaDrop.";
+        break;
+    case CURLE_SSL_CONNECT_ERROR:
+        msg = "The secure connection to GitHub failed.";
+        break;
+    case CURLE_OUT_OF_MEMORY:
+        msg = "The Vita ran out of memory. Restart VitaDrop and try again.";
+        break;
+    case CURLE_WRITE_ERROR:
+        msg = checking ? "GitHub's answer was too big to read."
+                       : "Couldn't save the file. Is the memory card full?";
+        break;
+    case CURLE_UNSUPPORTED_PROTOCOL:
+    case CURLE_FAILED_INIT:
+    case CURLE_NOT_BUILT_IN:
+        msg = "VitaDrop couldn't start a secure connection.";
+        break;
+    default:
+        msg = checking ? "Couldn't talk to GitHub." : "The download stopped. Try again.";
+        break;
+    }
+    set_error(msg);
+
+    if (code >= 400)
+        snprintf(g_status.detail, sizeof(g_status.detail), "Web status %ld", code);
+    else
+        snprintf(g_status.detail, sizeof(g_status.detail), "curl error %d: %.70s", (int)res,
+                 g_errbuf[0] ? g_errbuf : curl_easy_strerror(res));
+}
+
 /* ---------- the download itself ---------- */
+
+static void run_download(void);
+
+/* Runs one try, with curl's notes written to github_log.txt in the save folder. */
+static void run_logged(void)
+{
+#ifdef __vita__
+    int state = 0;
+    if (sceNetCtlInetGetState(&state) < 0 || state != SCE_NETCTL_STATE_CONNECTED) {
+        set_error("The Vita isn't connected to Wi-Fi.");
+        snprintf(g_status.detail, sizeof(g_status.detail), "Wi-Fi state %d", state);
+        return;
+    }
+#endif
+    char path[300];
+    snprintf(path, sizeof(path), "%s/github_log.txt", g_dir);
+    g_log = fopen(path, "w");
+    run_download();
+    if (g_log) {
+        fprintf(g_log, "\nResult: %s\n%s\n", g_status.message, g_status.detail);
+        fclose(g_log);
+        g_log = NULL;
+    }
+}
 
 static void run_download(void)
 {
@@ -248,14 +348,12 @@ static void run_download(void)
 
     if (res != CURLE_OK || !b.data) {
         free(b.data);
-        if (code == 404)
-            set_error("Repo not found. Is it public, and spelled right in github.txt?");
-        else if (code == 403 || code == 429)
-            set_error("GitHub says to wait a bit (too many checks). Try again later.");
-        else if (res == CURLE_SSL_CACERT || res == CURLE_PEER_FAILED_VERIFICATION)
-            set_error("Secure connection failed. Check the Vita's date and time.");
-        else
-            set_error("Couldn't reach GitHub. Check the Wi-Fi.");
+        if (res == CURLE_OK) {
+            set_error("GitHub sent an empty answer. Try again.");
+            snprintf(g_status.detail, sizeof(g_status.detail), "Web status %ld", code);
+        } else {
+            explain(res, code, 1);
+        }
         return;
     }
 
@@ -287,14 +385,16 @@ static void run_download(void)
     curl_easy_setopt(c, CURLOPT_XFERINFOFUNCTION, progress);
     curl_easy_setopt(c, CURLOPT_BUFFERSIZE, 256L * 1024);
     res = curl_easy_perform(c);
+    code = 0;
+    curl_easy_getinfo(c, CURLINFO_RESPONSE_CODE, &code);
     curl_easy_cleanup(c);
     int write_ok = (fclose(f) == 0);
 
     if (res != CURLE_OK || !write_ok) {
         remove(part_path);
         if (g_cancel) set_error("Stopped.");
-        else if (!write_ok || res == CURLE_WRITE_ERROR) set_error("Couldn't save the file. Is the memory card full?");
-        else set_error("The download stopped. Check the Wi-Fi and try again.");
+        else if (!write_ok) set_error("Couldn't save the file. Is the memory card full?");
+        else explain(res, code, 0);
         return;
     }
 
@@ -310,7 +410,7 @@ static void run_download(void)
 static int github_thread(SceSize args, void *argp)
 {
     (void)args; (void)argp;
-    run_download();
+    run_logged();
     g_busy = 0;
     sceKernelExitDeleteThread(0);
     return 0;
@@ -319,9 +419,31 @@ static int github_thread(SceSize args, void *argp)
 static void *github_thread(void *arg)
 {
     (void)arg;
-    run_download();
+    run_logged();
     g_busy = 0;
     return NULL;
+}
+#endif
+
+#ifdef CA_FILE
+/* Reads the trusted certificates packed into the app into memory. */
+static void load_ca(void)
+{
+    FILE *f = fopen(CA_FILE, "rb");
+    if (!f) return;
+    fseek(f, 0, SEEK_END);
+    long n = ftell(f);
+    fseek(f, 0, SEEK_SET);
+    if (n > 0 && n < 2 * 1024 * 1024) {
+        g_ca = malloc((size_t)n);
+        if (g_ca && fread(g_ca, 1, (size_t)n, f) == (size_t)n) {
+            g_ca_len = (size_t)n;
+        } else {
+            free(g_ca);
+            g_ca = NULL;
+        }
+    }
+    fclose(f);
 }
 #endif
 
@@ -333,6 +455,9 @@ int github_start(int index)
         if (curl_global_init(CURL_GLOBAL_ALL) != CURLE_OK) return -1;
         curl_ready = 1;
     }
+#ifdef CA_FILE
+    if (!g_ca) load_ca();
+#endif
 
     g_index = index;
     memset(&g_status, 0, sizeof(g_status));
@@ -343,9 +468,9 @@ int github_start(int index)
     g_busy = 1;
 
 #ifdef __vita__
-    /* OpenSSL needs a roomy stack */
+    /* OpenSSL needs a roomy stack (1 MB) */
     SceUID thid = sceKernelCreateThread("vitadrop_github", github_thread,
-                                        0x10000100, 0x40000, 0, 0, NULL);
+                                        0x10000100, 0x100000, 0, 0, NULL);
     if (thid < 0) { g_busy = 0; set_error("Couldn't start the download."); return -1; }
     sceKernelStartThread(thid, 0, NULL);
 #else

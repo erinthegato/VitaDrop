@@ -244,6 +244,38 @@ void ui_draw_main(vita2d_pgf *font, const char *url, const uint8_t *qr, int have
     vita2d_pgf_draw_text(font, x, 460, DIM, 0.8f, line);
 }
 
+/*
+ * Draws text word-wrapped to width w, at most max_lines lines.
+ * Returns the y of the line after the last one drawn.
+ */
+static float wrap_text(vita2d_pgf *font, float x, float y, float w, float line_h,
+                       float scale, unsigned int color, const char *text, int max_lines)
+{
+    char line[200];
+    const char *p = text;
+    for (int n = 0; *p && n < max_lines; n++) {
+        while (*p == ' ') p++;
+        size_t fit = 0, i = 0;
+        while (p[i] && i < sizeof(line) - 1) {
+            size_t j = i;
+            while (p[j] && p[j] != ' ' && j < sizeof(line) - 1) j++;
+            memcpy(line, p, j);
+            line[j] = '\0';
+            if (fit && vita2d_pgf_text_width(font, scale, line) > w) break;
+            fit = j;
+            i = j;
+            while (p[i] == ' ') i++;
+        }
+        if (fit == 0) fit = i;
+        memcpy(line, p, fit);
+        line[fit] = '\0';
+        vita2d_pgf_draw_text(font, x, y, color, scale, line);
+        y += line_h;
+        p += fit;
+    }
+    return y;
+}
+
 void ui_draw_github(vita2d_pgf *font, const char **repos, int count, int selected,
                     const GithubStatus *gs, int busy, const char *save_dir, int vitashell)
 {
@@ -318,12 +350,10 @@ void ui_draw_github(vita2d_pgf *font, const char **repos, int count, int selecte
         snprintf(line, sizeof(line), "3. Select %.30s and press X.", gs->file);
         vita2d_pgf_draw_text(font, x, 434, DIM, 0.9f, line);
     } else {
-        /* error: wrap the message over two lines if it's long */
-        snprintf(line, sizeof(line), "%s", gs->message);
-        char *cut = strlen(line) > 44 ? strchr(line + 30, ' ') : NULL;
-        if (cut) *cut = '\0';
-        vita2d_pgf_draw_text(font, x, 290, RGBA8(210, 70, 60, 255), 0.9f, line);
-        if (cut) vita2d_pgf_draw_text(font, x, 316, RGBA8(210, 70, 60, 255), 0.9f, cut + 1);
-        vita2d_pgf_draw_text(font, x, 360, DIM, 0.9f, "Press CROSS to try again.");
+        /* error: the plain message in red, then the exact reason, small */
+        float y = wrap_text(font, x, 290, w, 26, 0.9f, RGBA8(210, 70, 60, 255), gs->message, 3);
+        if (gs->detail[0])
+            wrap_text(font, x, y + 8, w, 20, 0.75f, DIM, gs->detail, 2);
+        vita2d_pgf_draw_text(font, x, 440, DIM, 0.9f, "Press CROSS to try again.");
     }
 }
