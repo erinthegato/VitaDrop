@@ -20,7 +20,7 @@ Files are saved to `ux0:data/VitaDrop/` on the Vita.
 
 Then skip to **Step 3: Install it on the Vita**.
 
-Every time you change a file on GitHub, it builds a new `.vpk` automatically. To publish a version anyone can download, go to **Releases > Create a new release**, make a tag like `v1.0`, and publish it. GitHub attaches `VitaDrop.vpk` to the release a minute later.
+Every time you change a file on GitHub, it builds a new `.vpk` automatically. Every change merged into `main` also publishes the next numbered release (v1.3, v1.4, ...) with `VitaDrop.vpk` attached, a few minutes after the merge. You can still make a release by hand under **Releases > Create a new release** with a tag like `v2.0`.
 
 ## Or build on your own computer
 

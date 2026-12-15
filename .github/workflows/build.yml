@@ -1,7 +1,9 @@
 # Builds VitaDrop.vpk on GitHub's computers, so you don't need VitaSDK installed.
 #
 # - Every push: builds the app. Download it from the Actions tab (under "Artifacts").
-# - Pushing a tag like v1.0: also creates a GitHub Release with the .vpk attached.
+# - Every push to main: publishes the next numbered release (v1.3 -> v1.4) with the .vpk attached,
+#   so VitaDrop's "Get from GitHub" on the Vita always finds the newest build.
+# - Pushing a tag like v1.0 by hand still works too.
 
 name: Build VitaDrop
 
@@ -48,3 +50,54 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           files: build/VitaDrop.vpk
+
+  # pushes to main publish the next numbered release with VitaDrop.vpk
+  release:
+    if: ${{ github.ref == 'refs/heads/main' && github.event_name != 'pull_request' }}
+    needs: build
+    runs-on: ubuntu-latest
+    concurrency:
+      group: release      # two quick merges wait for each other, so they get different numbers
+      cancel-in-progress: false
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - name: Pick the next version and write release notes
+        id: v
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          last=$(gh api repos/${{ github.repository }}/releases/latest -q .tag_name 2>/dev/null) || last=
+          echo "$last" | grep -qE '^v[0-9]+\.[0-9]+$' || last=
+          if [ -z "$last" ]; then tag=v1.0; else
+            maj=$(echo "${last#v}" | cut -d. -f1); min=$(echo "${last#v}" | cut -d. -f2)
+            tag="v$maj.$((min + 1))"
+          fi
+          echo "last release '$last', this release $tag"
+          echo "tag=$tag" >> $GITHUB_OUTPUT
+          {
+            echo "## VitaDrop $tag"; echo
+            echo "### Changes"
+            if [ -n "$last" ] && git rev-parse -q --verify "refs/tags/$last" >/dev/null; then
+              git log --no-merges --format='- %s' "$last..HEAD"
+            else
+              git log --no-merges --format='- %s' -1
+            fi
+            echo; echo "### Install"
+            echo "Download VitaDrop.vpk and install it with VitaShell."
+          } > notes.md
+      - uses: actions/download-artifact@v5
+        with:
+          name: VitaDrop-vpk
+          path: out
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.v.outputs.tag }}
+          target_commitish: ${{ github.sha }}
+          name: VitaDrop ${{ steps.v.outputs.tag }}
+          body_path: notes.md
+          make_latest: true
+          files: out/VitaDrop.vpk
