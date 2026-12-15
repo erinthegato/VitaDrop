@@ -73,8 +73,9 @@ static void text_centered(vita2d_pgf *font, float cx, float y, unsigned int c,
     vita2d_pgf_draw_text(font, cx - w / 2, y, c, scale, text);
 }
 
-/* Pinstriped background, white title bar on top, button bar at the bottom. */
-static void frame(vita2d_pgf *font, int show_screen_off, int music_on)
+/* Pinstriped background, white title bar on top, and a bottom bar with
+ * the given button labels, laid out from the right. */
+static void frame_with(vita2d_pgf *font, const char *subtitle, const char **labels, int count)
 {
     for (int y = 0; y < SCREEN_H; y += 8)
         vita2d_draw_rectangle(0, y, SCREEN_W, 3, STRIPE);
@@ -85,20 +86,40 @@ static void frame(vita2d_pgf *font, int show_screen_off, int music_on)
     vita2d_draw_rectangle(0, 72, SCREEN_W, 2, BORDER);
     vita2d_pgf_draw_text(font, 36, 46, SKY, 1.6f, "VitaDrop");
     vita2d_pgf_draw_text(font, 36 + vita2d_pgf_text_width(font, 1.6f, "VitaDrop") + 16,
-                         44, DIM, 0.9f, "File Transfer");
+                         44, DIM, 0.9f, subtitle);
 
     /* bottom bar with buttons, right-aligned */
     vita2d_draw_rectangle(0, 490, SCREEN_W, 2, BORDER);
     vita2d_draw_rectangle(0, 492, SCREEN_W, SCREEN_H - 492, WHITE);
-    float x = SCREEN_W - 30 - pill_width(font, "START  Exit");
-    pill_button(font, x, 500, "START  Exit");
-    if (show_screen_off) {
-        x -= 14 + pill_width(font, "TRIANGLE  Screen off");
-        pill_button(font, x, 500, "TRIANGLE  Screen off");
+    float x = SCREEN_W - 30;
+    for (int i = 0; i < count; i++) {
+        x -= pill_width(font, labels[i]);
+        pill_button(font, x, 500, labels[i]);
+        x -= 14;
     }
-    const char *music_label = music_on ? "CIRCLE  Music: On" : "CIRCLE  Music: Off";
-    x -= 14 + pill_width(font, music_label);
-    pill_button(font, x, 500, music_label);
+}
+
+static void frame(vita2d_pgf *font, int show_screen_off, int music_on)
+{
+    const char *labels[4];
+    int n = 0;
+    labels[n++] = "START  Exit";
+    if (show_screen_off) labels[n++] = "TRIANGLE  Screen off";
+    labels[n++] = music_on ? "CIRCLE  Music: On" : "CIRCLE  Music: Off";
+    if (show_screen_off) labels[n++] = "SQUARE  GitHub";
+    frame_with(font, "File Transfer", labels, n);
+}
+
+/* A progress bar, percent 0..100. */
+static void progress_bar(float x, float y, float w, int percent)
+{
+    round_rect(x, y, w, 18, 9, TRACK);
+    float fill = w * percent / 100.0f;
+    if (fill > 0 && fill < 18) fill = 18;
+    if (fill > 0) {
+        round_rect(x, y, fill, 18, 9, SKY);
+        round_rect(x + 4, y + 2, fill - 8 > 0 ? fill - 8 : 0, 6, 3, SKY_LITE);
+    }
 }
 
 /* Draws the QR code centred inside a square box. */
@@ -196,13 +217,7 @@ void ui_draw_main(vita2d_pgf *font, const char *url, const uint8_t *qr, int have
         vita2d_pgf_draw_text(font, x + w - vita2d_pgf_text_width(font, 0.9f, line), 382,
                              SKY_DARK, 0.9f, line);
 
-        round_rect(x, 394, w, 18, 9, TRACK);
-        float fill = w * percent / 100.0f;
-        if (fill > 0 && fill < 18) fill = 18;
-        if (fill > 0) {
-            round_rect(x, 394, fill, 18, 9, SKY);
-            round_rect(x + 4, 396, fill - 8 > 0 ? fill - 8 : 0, 6, 3, SKY_LITE);
-        }
+        progress_bar(x, 394, w, percent);
     } else {
         unsigned int color = st->files_received ? GREEN : DIM;
         if (st->files_received)
@@ -217,4 +232,88 @@ void ui_draw_main(vita2d_pgf *font, const char *url, const uint8_t *qr, int have
     }
     snprintf(line, sizeof(line), "Saved to %s/", save_dir);
     vita2d_pgf_draw_text(font, x, 460, DIM, 0.8f, line);
+}
+
+void ui_draw_github(vita2d_pgf *font, const char **repos, int count, int selected,
+                    const GithubStatus *gs, int busy, const char *save_dir)
+{
+    char line[200], a[32], b[32];
+    const char *labels[3] = { "START  Exit", busy ? "CIRCLE  Stop" : "CIRCLE  Back",
+                              "CROSS  Download" };
+    frame_with(font, "Get from GitHub", labels, busy ? 2 : 3);
+
+    /* left card: the repos from github.txt */
+    card(30, 92, 390, 384);
+    vita2d_pgf_draw_text(font, 56, 136, TEXT, 1.3f, "Pick a game");
+    vita2d_pgf_draw_text(font, 56, 164, DIM, 0.8f, "UP / DOWN to choose");
+    for (int i = 0; i < count; i++) {
+        float y = 182 + i * 34;
+        if (i == selected) {
+            round_rect(48, y, 354, 30, 15, BORDER);
+            round_rect(50, y + 2, 350, 26, 13, PALE);
+        }
+        snprintf(line, sizeof(line), "%.34s", repos[i]);
+        vita2d_pgf_draw_text(font, 66, y + 22, i == selected ? SKY_DARK : TEXT, 0.9f, line);
+    }
+
+    /* right card: what's happening */
+    float x = 466, w = 440;
+    card(440, 92, 490, 384);
+    vita2d_pgf_draw_text(font, x, 136, TEXT, 1.3f, "Download the newest .vpk");
+    vita2d_pgf_draw_text(font, x, 168, DIM, 0.9f, "Press CROSS to get the newest release");
+    vita2d_pgf_draw_text(font, x, 192, DIM, 0.9f, "of the game on the left. No phone needed.");
+    vita2d_draw_rectangle(x, 212, w, 2, STRIPE);
+
+    if (gs->state == GH_IDLE) {
+        vita2d_pgf_draw_text(font, x, 250, DIM, 0.9f, "The repo must be public on GitHub.");
+        vita2d_pgf_draw_text(font, x, 276, DIM, 0.9f, "To change the list, edit github.txt");
+        snprintf(line, sizeof(line), "in %s/ and send it back.", save_dir);
+        vita2d_pgf_draw_text(font, x, 302, DIM, 0.9f, line);
+        return;
+    }
+
+    if (gs->release[0]) {
+        snprintf(line, sizeof(line), "%.40s  (release %.20s)", gs->file, gs->release);
+        vita2d_pgf_draw_text(font, x, 248, TEXT, 0.9f, line);
+    } else {
+        snprintf(line, sizeof(line), "%.40s", gs->repo);
+        vita2d_pgf_draw_text(font, x, 248, TEXT, 0.9f, line);
+    }
+
+    if (gs->state == GH_CHECKING || gs->state == GH_DOWNLOADING) {
+        int percent = gs->total ? (int)(gs->done * 100 / gs->total) : 0;
+        progress_bar(x, 266, w, percent);
+        if (gs->total) {
+            format_size(gs->done, a, sizeof(a));
+            format_size(gs->total, b, sizeof(b));
+            snprintf(line, sizeof(line), "%s of %s", a, b);
+        } else {
+            snprintf(line, sizeof(line), "%.60s", gs->message);
+        }
+        vita2d_pgf_draw_text(font, x, 312, DIM, 0.9f, line);
+        if (gs->total) {
+            snprintf(line, sizeof(line), "%d%%", percent);
+            vita2d_pgf_draw_text(font, x + w - vita2d_pgf_text_width(font, 0.9f, line), 312,
+                                 SKY_DARK, 0.9f, line);
+        }
+    } else if (gs->state == GH_DONE) {
+        vita2d_draw_fill_circle(x + 7, 280, 7, GREEN);
+        snprintf(line, sizeof(line), "%.50s", gs->message);
+        vita2d_pgf_draw_text(font, x + 22, 287, GREEN, 0.9f, line);
+        vita2d_pgf_draw_text(font, x, 330, TEXT, 0.9f, "To install it:");
+        vita2d_pgf_draw_text(font, x, 356, DIM, 0.9f, "1. Press START to close VitaDrop.");
+        vita2d_pgf_draw_text(font, x, 382, DIM, 0.9f, "2. Open VitaShell and go to");
+        snprintf(line, sizeof(line), "    %s/", save_dir);
+        vita2d_pgf_draw_text(font, x, 408, SKY_DARK, 0.9f, line);
+        snprintf(line, sizeof(line), "3. Select %.30s and press X.", gs->file);
+        vita2d_pgf_draw_text(font, x, 434, DIM, 0.9f, line);
+    } else {
+        /* error: wrap the message over two lines if it's long */
+        snprintf(line, sizeof(line), "%s", gs->message);
+        char *cut = strlen(line) > 44 ? strchr(line + 30, ' ') : NULL;
+        if (cut) *cut = '\0';
+        vita2d_pgf_draw_text(font, x, 290, RGBA8(210, 70, 60, 255), 0.9f, line);
+        if (cut) vita2d_pgf_draw_text(font, x, 316, RGBA8(210, 70, 60, 255), 0.9f, cut + 1);
+        vita2d_pgf_draw_text(font, x, 360, DIM, 0.9f, "Press CROSS to try again.");
+    }
 }

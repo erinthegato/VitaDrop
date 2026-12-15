@@ -6,7 +6,8 @@
  * 3. Shows a QR code with the address, e.g. http://192.168.1.25:8080/
  * 4. The phone scans it, opens the page in its browser, and uploads files.
  *
- * Buttons: CIRCLE music on/off, TRIANGLE screen off, START exit.
+ * Buttons: CIRCLE music on/off, TRIANGLE screen off, SQUARE get a game from
+ * GitHub (see github.c), START exit.
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -21,6 +22,7 @@
 #include <vita2d.h>
 
 #include "qrcodegen.h"
+#include "github.h"
 #include "mdns.h"
 #include "music.h"
 #include "server.h"
@@ -79,6 +81,8 @@ int main(void)
     unsigned int previous_buttons = 0;
     int screen_off = 0;
     int frame = 0;
+    int github_mode = 0;       /* showing the "Get from GitHub" screen */
+    int github_selected = 0;
 
     while (1) {
         sceCtrlPeekBufferPositive(0, &pad, 1);
@@ -100,9 +104,26 @@ int main(void)
                 sceKernelDelayThread(100 * 1000);   /* draw nothing, save battery */
                 continue;
             }
+        } else if (github_mode) {
+            if (pressed & SCE_CTRL_START) break;
+            if (!ip[0]) github_mode = 0;             /* Wi-Fi dropped: back to the main screen */
+            if (github_busy()) {
+                if (pressed & SCE_CTRL_CIRCLE) github_cancel();
+            } else {
+                int count = github_repo_count();
+                if ((pressed & SCE_CTRL_UP) && github_selected > 0) github_selected--;
+                if ((pressed & SCE_CTRL_DOWN) && github_selected < count - 1) github_selected++;
+                if (pressed & SCE_CTRL_CROSS) github_start(github_selected);
+                if (pressed & SCE_CTRL_CIRCLE) github_mode = 0;
+            }
         } else {
             if (pressed & SCE_CTRL_START) break;
             if (pressed & SCE_CTRL_CIRCLE) music_set_enabled(!music_is_enabled());
+            if ((pressed & SCE_CTRL_SQUARE) && ip[0]) {
+                github_load_repos(SAVE_DIR);       /* re-read github.txt every time */
+                if (github_selected >= github_repo_count()) github_selected = 0;
+                github_mode = 1;
+            }
             if ((pressed & SCE_CTRL_TRIANGLE) && ip[0]) {
                 scePowerRequestDisplayOff();
                 screen_off = 1;
@@ -138,9 +159,16 @@ int main(void)
         vita2d_start_drawing();
         vita2d_clear_screen();
 
-        if (!ip[0])
+        if (!ip[0]) {
             ui_draw_waiting(font, music_is_enabled());
-        else
+        } else if (github_mode) {
+            const char *repos[GITHUB_MAX_REPOS];
+            int count = github_repo_count();
+            for (int i = 0; i < count; i++) repos[i] = github_repo(i);
+            GithubStatus gs;
+            github_get_status(&gs);
+            ui_draw_github(font, repos, count, github_selected, &gs, github_busy(), SAVE_DIR);
+        } else
             ui_draw_main(font, url, qr, have_qr, &st, SAVE_DIR, music_is_enabled(),
                          mdns_is_active());
 
@@ -148,6 +176,8 @@ int main(void)
         vita2d_swap_buffers();
     }
 
+    github_cancel();
+    for (int i = 0; i < 50 && github_busy(); i++) sceKernelDelayThread(100 * 1000);
     server_stop();
     music_stop();
     mdns_stop();

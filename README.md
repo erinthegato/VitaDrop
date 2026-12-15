@@ -64,6 +64,17 @@ The first build downloads a small QR code library, so it needs internet. When it
 3. In Safari, tap **Choose files**, then pick photos, videos, or files from the Files app.
 4. Wait until each file says **Saved**. Press **START** on the Vita to exit.
 
+### Get a game straight from GitHub (no phone needed)
+
+VitaDrop can download the newest `.vpk` from a public GitHub repo's Releases by itself.
+
+1. Open **VitaDrop** and press **SQUARE** (Get from GitHub).
+2. Pick a game with **UP / DOWN** and press **CROSS**.
+3. When it says **Saved**, press **START** to close VitaDrop.
+4. Open **VitaShell**, go to `ux0:data/VitaDrop/`, select the `.vpk` and press **X** to install it.
+
+The list of games is in `ux0:data/VitaDrop/github.txt`, one repo per line, like `erinthegato/fs2d`. To change it, edit that file on your phone and send it back with VitaDrop. The repo has to be public, because VitaDrop doesn't sign in to GitHub.
+
 ### "Send to Vita" in the iPhone Share menu
 
 Once it's set up, you can send any photo or file with **Share → Send to Vita**, without scanning anything. The Vita answers to the name `vitadrop.local`, so the shortcut keeps working even when its IP address changes.
