@@ -109,13 +109,12 @@ static void frame_with(vita2d_pgf *font, const char *subtitle, const char **labe
     }
 }
 
-static void frame(vita2d_pgf *font, int show_screen_off, int music_on)
+static void frame(vita2d_pgf *font, int show_screen_off)
 {
     const char *labels[5];
     int n = 0;
     labels[n++] = "START  Exit";
     if (show_screen_off) labels[n++] = "TRIANGLE  Screen off";
-    labels[n++] = music_on ? "CIRCLE  Music: On" : "CIRCLE  Music: Off";
     if (show_screen_off) labels[n++] = "SQUARE  VitaShell";
     if (show_screen_off) labels[n++] = "SELECT  GitHub";
     frame_with(font, "File Transfer", labels, n);
@@ -164,9 +163,9 @@ static void format_size(uint64_t bytes, char *out, size_t size)
 
 /* ---------- screens ---------- */
 
-void ui_draw_waiting(vita2d_pgf *font, int music_on)
+void ui_draw_waiting(vita2d_pgf *font)
 {
-    frame(font, 0, music_on);
+    frame(font, 0);
     card(230, 150, 500, 250);
 
     /* a little Wi-Fi symbol made of arcs (circles masked by white) */
@@ -184,11 +183,11 @@ void ui_draw_waiting(vita2d_pgf *font, int music_on)
 }
 
 void ui_draw_main(vita2d_pgf *font, const char *url, const uint8_t *qr, int have_qr,
-                  const ServerStatus *st, const char *save_dir, int music_on,
+                  const ServerStatus *st, const char *save_dir,
                   int shortcut_ready)
 {
     char line[200], size_text[32];
-    frame(font, 1, music_on);
+    frame(font, 1);
 
     /* left card: QR code */
     card(30, 92, 390, 384);

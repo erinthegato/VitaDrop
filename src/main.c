@@ -6,7 +6,7 @@
  * 3. Shows a QR code with the address, e.g. http://192.168.1.25:8080/
  * 4. The phone scans it, opens the page in its browser, and uploads files.
  *
- * Buttons: CIRCLE music on/off, TRIANGLE screen off, SQUARE open VitaShell,
+ * Buttons: TRIANGLE screen off, SQUARE open VitaShell,
  * SELECT get a game from GitHub (see github.c), START exit.
  */
 #include <stdio.h>
@@ -27,7 +27,6 @@
 #include "qrcodegen.h"
 #include "github.h"
 #include "mdns.h"
-#include "music.h"
 #include "server.h"
 #include "ui.h"
 
@@ -78,7 +77,6 @@ int main(void)
 
     sceCtrlSetSamplingMode(SCE_CTRL_MODE_DIGITAL);
     start_network();
-    music_start();
     mdns_start();
 
     char ip[32] = "";
@@ -131,7 +129,6 @@ int main(void)
             }
         } else {
             if (pressed & SCE_CTRL_START) break;
-            if (pressed & SCE_CTRL_CIRCLE) music_set_enabled(!music_is_enabled());
             if ((pressed & SCE_CTRL_SQUARE) && have_vitashell()) { open_vitashell = 1; break; }
             if ((pressed & SCE_CTRL_SELECT) && ip[0]) {
                 github_load_repos(SAVE_DIR);       /* re-read github.txt every time */
@@ -174,7 +171,7 @@ int main(void)
         vita2d_clear_screen();
 
         if (!ip[0]) {
-            ui_draw_waiting(font, music_is_enabled());
+            ui_draw_waiting(font);
         } else if (github_mode) {
             const char *repos[GITHUB_MAX_REPOS];
             int count = github_repo_count();
@@ -184,7 +181,7 @@ int main(void)
             ui_draw_github(font, repos, count, github_selected, &gs, github_busy(), SAVE_DIR,
                            have_vitashell());
         } else
-            ui_draw_main(font, url, qr, have_qr, &st, SAVE_DIR, music_is_enabled(),
+            ui_draw_main(font, url, qr, have_qr, &st, SAVE_DIR,
                          mdns_is_active());
 
         vita2d_end_drawing();
@@ -194,7 +191,6 @@ int main(void)
     github_cancel();
     for (int i = 0; i < 50 && github_busy(); i++) sceKernelDelayThread(100 * 1000);
     server_stop();
-    music_stop();
     mdns_stop();
     vita2d_fini();
     vita2d_free_pgf(font);

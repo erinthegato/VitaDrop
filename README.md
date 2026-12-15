@@ -142,13 +142,10 @@ Files without an extension (like photos from the Share menu) get the right one a
 
 | Button | What it does |
 |---|---|
-| **CIRCLE** | Music on / off |
 | **TRIANGLE** | Screen off (transfers keep going) |
+| **SQUARE** | Close VitaDrop and open VitaShell |
+| **SELECT** | Get a game from GitHub |
 | **START** | Exit |
-
-### Music
-
-VitaDrop plays a relaxed, original bossa-nova tune made by a small synthesizer built into the app, so there's no music file. Press **CIRCLE** to turn it off. To change the song, edit the note tables at the top of `src/music.c`.
 
 ### Screen-off mode (saves battery)
 
@@ -172,7 +169,7 @@ While VitaDrop is open, the Vita won't go to sleep by itself, so close the app w
 |---|---|
 | `src/main.c` | Starts everything, connects to Wi-Fi, handles the buttons |
 | `src/ui.c` | Draws the Vita screen (the colours for the theme are at the top) |
-| `src/music.c` | The background music: a tiny synthesizer and the song's notes |
+| `src/github.c` | Get from GitHub: downloads the newest .vpk from a repo's Releases |
 | `src/mdns.c` | Answers `vitadrop.local` on the network so the shortcut can find the Vita |
 | `src/server.c` | The small web server that serves the upload page and saves files |
 | `web/index.html` | The upload page your iPhone sees |

@@ -43,7 +43,6 @@ add_executable(${PROJECT_NAME}
   src/main.c
   src/server.c
   src/ui.c
-  src/music.c
   src/mdns.c
   src/github.c
   ${qrcodegen_SOURCE_DIR}/c/qrcodegen.c
@@ -73,7 +72,6 @@ target_link_libraries(${PROJECT_NAME}
   SceHttp_stub
   SceRtc_stub
   ScePower_stub
-  SceAudio_stub
   SceLibKernel_stub
   freetype
   png
