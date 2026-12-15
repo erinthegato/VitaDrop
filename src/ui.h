@@ -19,6 +19,6 @@ void ui_draw_main(vita2d_pgf *font, const char *url, const uint8_t *qr, int have
 
 /* The "Get from GitHub" screen: repo list on the left, download status on the right. */
 void ui_draw_github(vita2d_pgf *font, const char **repos, int count, int selected,
-                    const GithubStatus *gs, int busy, const char *save_dir);
+                    const GithubStatus *gs, int busy, const char *save_dir, int vitashell);
 
 #endif

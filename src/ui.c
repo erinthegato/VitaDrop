@@ -50,20 +50,23 @@ static void card(float x, float y, float w, float h)
     round_rect(x + 3, y + 3, w - 6, h - 6, 19, WHITE);
 }
 
+/* Text size on the buttons. Shrinks a little when a screen has many buttons. */
+static float g_pill_scale = 0.85f;
+
 /* A glossy pill-shaped button with a label. */
 static void pill_button(vita2d_pgf *font, float x, float y, const char *label)
 {
-    float tw = vita2d_pgf_text_width(font, 0.85f, label);
+    float tw = vita2d_pgf_text_width(font, g_pill_scale, label);
     float w = tw + 44, h = 36;
     round_rect(x, y, w, h, h / 2, SKY_DARK);
     round_rect(x + 2, y + 2, w - 4, h - 4, (h - 4) / 2, SKY);
     round_rect(x + 10, y + 4, w - 20, 7, 3.5f, SKY_LITE);            /* shine */
-    vita2d_pgf_draw_text(font, x + 22, y + 25, WHITE, 0.85f, label);
+    vita2d_pgf_draw_text(font, x + 22, y + 25, WHITE, g_pill_scale, label);
 }
 
 static float pill_width(vita2d_pgf *font, const char *label)
 {
-    return vita2d_pgf_text_width(font, 0.85f, label) + 44;
+    return vita2d_pgf_text_width(font, g_pill_scale, label) + 44;
 }
 
 static void text_centered(vita2d_pgf *font, float cx, float y, unsigned int c,
@@ -88,9 +91,16 @@ static void frame_with(vita2d_pgf *font, const char *subtitle, const char **labe
     vita2d_pgf_draw_text(font, 36 + vita2d_pgf_text_width(font, 1.6f, "VitaDrop") + 16,
                          44, DIM, 0.9f, subtitle);
 
-    /* bottom bar with buttons, right-aligned */
+    /* bottom bar with buttons, right-aligned; smaller text if they don't fit */
     vita2d_draw_rectangle(0, 490, SCREEN_W, 2, BORDER);
     vita2d_draw_rectangle(0, 492, SCREEN_W, SCREEN_H - 492, WHITE);
+    g_pill_scale = 0.85f;
+    for (int tries = 0; tries < 6; tries++) {
+        float total = 0;
+        for (int i = 0; i < count; i++) total += pill_width(font, labels[i]) + 14;
+        if (total <= SCREEN_W - 40) break;
+        g_pill_scale -= 0.05f;
+    }
     float x = SCREEN_W - 30;
     for (int i = 0; i < count; i++) {
         x -= pill_width(font, labels[i]);
@@ -101,12 +111,13 @@ static void frame_with(vita2d_pgf *font, const char *subtitle, const char **labe
 
 static void frame(vita2d_pgf *font, int show_screen_off, int music_on)
 {
-    const char *labels[4];
+    const char *labels[5];
     int n = 0;
     labels[n++] = "START  Exit";
     if (show_screen_off) labels[n++] = "TRIANGLE  Screen off";
     labels[n++] = music_on ? "CIRCLE  Music: On" : "CIRCLE  Music: Off";
-    if (show_screen_off) labels[n++] = "SQUARE  GitHub";
+    if (show_screen_off) labels[n++] = "SQUARE  VitaShell";
+    if (show_screen_off) labels[n++] = "SELECT  GitHub";
     frame_with(font, "File Transfer", labels, n);
 }
 
@@ -235,12 +246,12 @@ void ui_draw_main(vita2d_pgf *font, const char *url, const uint8_t *qr, int have
 }
 
 void ui_draw_github(vita2d_pgf *font, const char **repos, int count, int selected,
-                    const GithubStatus *gs, int busy, const char *save_dir)
+                    const GithubStatus *gs, int busy, const char *save_dir, int vitashell)
 {
     char line[200], a[32], b[32];
-    const char *labels[3] = { "START  Exit", busy ? "CIRCLE  Stop" : "CIRCLE  Back",
-                              "CROSS  Download" };
-    frame_with(font, "Get from GitHub", labels, busy ? 2 : 3);
+    const char *labels[4] = { "START  Exit", busy ? "CIRCLE  Stop" : "CIRCLE  Back",
+                              "CROSS  Download", "SQUARE  VitaShell" };
+    frame_with(font, "Get from GitHub", labels, busy ? 2 : (vitashell ? 4 : 3));
 
     /* left card: the repos from github.txt */
     card(30, 92, 390, 384);
@@ -301,8 +312,8 @@ void ui_draw_github(vita2d_pgf *font, const char **repos, int count, int selecte
         snprintf(line, sizeof(line), "%.50s", gs->message);
         vita2d_pgf_draw_text(font, x + 22, 287, GREEN, 0.9f, line);
         vita2d_pgf_draw_text(font, x, 330, TEXT, 0.9f, "To install it:");
-        vita2d_pgf_draw_text(font, x, 356, DIM, 0.9f, "1. Press START to close VitaDrop.");
-        vita2d_pgf_draw_text(font, x, 382, DIM, 0.9f, "2. Open VitaShell and go to");
+        vita2d_pgf_draw_text(font, x, 356, DIM, 0.9f, "1. Press SQUARE to open VitaShell.");
+        vita2d_pgf_draw_text(font, x, 382, DIM, 0.9f, "2. Go to");
         snprintf(line, sizeof(line), "    %s/", save_dir);
         vita2d_pgf_draw_text(font, x, 408, SKY_DARK, 0.9f, line);
         snprintf(line, sizeof(line), "3. Select %.30s and press X.", gs->file);

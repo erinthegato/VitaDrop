@@ -6,13 +6,16 @@
  * 3. Shows a QR code with the address, e.g. http://192.168.1.25:8080/
  * 4. The phone scans it, opens the page in its browser, and uploads files.
  *
- * Buttons: CIRCLE music on/off, TRIANGLE screen off, SQUARE get a game from
- * GitHub (see github.c), START exit.
+ * Buttons: CIRCLE music on/off, TRIANGLE screen off, SQUARE open VitaShell,
+ * SELECT get a game from GitHub (see github.c), START exit.
  */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
+#include <sys/stat.h>
+
+#include <psp2/appmgr.h>
 #include <psp2/ctrl.h>
 #include <psp2/kernel/processmgr.h>
 #include <psp2/net/net.h>
@@ -31,6 +34,14 @@
 #define PORT       8080
 #define SAVE_DIR   "ux0:data/VitaDrop"
 #define NET_MEMORY (1 * 1024 * 1024)
+#define VITASHELL_ID "VITASHELL"
+
+/* 1 if VitaShell is installed on this Vita. */
+static int have_vitashell(void)
+{
+    struct stat st;
+    return stat("ux0:app/" VITASHELL_ID, &st) == 0;
+}
 
 static void start_network(void)
 {
@@ -83,6 +94,7 @@ int main(void)
     int frame = 0;
     int github_mode = 0;       /* showing the "Get from GitHub" screen */
     int github_selected = 0;
+    int open_vitashell = 0;    /* set when SQUARE is pressed: close and open VitaShell */
 
     while (1) {
         sceCtrlPeekBufferPositive(0, &pad, 1);
@@ -114,12 +126,14 @@ int main(void)
                 if ((pressed & SCE_CTRL_UP) && github_selected > 0) github_selected--;
                 if ((pressed & SCE_CTRL_DOWN) && github_selected < count - 1) github_selected++;
                 if (pressed & SCE_CTRL_CROSS) github_start(github_selected);
+                if ((pressed & SCE_CTRL_SQUARE) && have_vitashell()) { open_vitashell = 1; break; }
                 if (pressed & SCE_CTRL_CIRCLE) github_mode = 0;
             }
         } else {
             if (pressed & SCE_CTRL_START) break;
             if (pressed & SCE_CTRL_CIRCLE) music_set_enabled(!music_is_enabled());
-            if ((pressed & SCE_CTRL_SQUARE) && ip[0]) {
+            if ((pressed & SCE_CTRL_SQUARE) && have_vitashell()) { open_vitashell = 1; break; }
+            if ((pressed & SCE_CTRL_SELECT) && ip[0]) {
                 github_load_repos(SAVE_DIR);       /* re-read github.txt every time */
                 if (github_selected >= github_repo_count()) github_selected = 0;
                 github_mode = 1;
@@ -167,7 +181,8 @@ int main(void)
             for (int i = 0; i < count; i++) repos[i] = github_repo(i);
             GithubStatus gs;
             github_get_status(&gs);
-            ui_draw_github(font, repos, count, github_selected, &gs, github_busy(), SAVE_DIR);
+            ui_draw_github(font, repos, count, github_selected, &gs, github_busy(), SAVE_DIR,
+                           have_vitashell());
         } else
             ui_draw_main(font, url, qr, have_qr, &st, SAVE_DIR, music_is_enabled(),
                          mdns_is_active());
@@ -186,6 +201,8 @@ int main(void)
     sceNetCtlTerm();
     sceNetTerm();
     sceSysmoduleUnloadModule(SCE_SYSMODULE_NET);
+    if (open_vitashell)
+        sceAppMgrLaunchAppByUri(0xFFFFF, "psgm:play?titleid=" VITASHELL_ID);
     sceKernelExitProcess(0);
     return 0;
 }
