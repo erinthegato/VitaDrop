@@ -64,6 +64,19 @@ The first build downloads a small QR code library, so it needs internet. When it
 3. In Safari, tap **Choose files**, then pick photos, videos, or files from the Files app.
 4. Wait until each file says **Saved**. Press **START** on the Vita to exit.
 
+### Get a game straight from GitHub (no phone needed)
+
+VitaDrop can download the newest `.vpk` from a public GitHub repo's Releases by itself.
+
+1. Open **VitaDrop** and press **SELECT** (Get from GitHub).
+2. Pick a game with **UP / DOWN** and press **CROSS**.
+3. When it says **Saved**, press **SQUARE**. VitaDrop closes and opens **VitaShell**.
+4. In VitaShell, go to `ux0:data/VitaDrop/`, select the `.vpk` and press **X** to install it.
+
+You can also press **SQUARE** on the main screen any time to jump to VitaShell.
+
+The list of games is in `ux0:data/VitaDrop/github.txt`, one repo per line, like `erinthegato/fs2d`. To change it, edit that file on your phone and send it back with VitaDrop. The repo has to be public, because VitaDrop doesn't sign in to GitHub.
+
 ### "Send to Vita" in the iPhone Share menu
 
 Once it's set up, you can send any photo or file with **Share → Send to Vita**, without scanning anything. The Vita answers to the name `vitadrop.local`, so the shortcut keeps working even when its IP address changes.
@@ -129,13 +142,10 @@ Files without an extension (like photos from the Share menu) get the right one a
 
 | Button | What it does |
 |---|---|
-| **CIRCLE** | Music on / off |
 | **TRIANGLE** | Screen off (transfers keep going) |
+| **SQUARE** | Close VitaDrop and open VitaShell |
+| **SELECT** | Get a game from GitHub |
 | **START** | Exit |
-
-### Music
-
-VitaDrop plays a relaxed, original bossa-nova tune made by a small synthesizer built into the app, so there's no music file. Press **CIRCLE** to turn it off. To change the song, edit the note tables at the top of `src/music.c`.
 
 ### Screen-off mode (saves battery)
 
@@ -159,7 +169,7 @@ While VitaDrop is open, the Vita won't go to sleep by itself, so close the app w
 |---|---|
 | `src/main.c` | Starts everything, connects to Wi-Fi, handles the buttons |
 | `src/ui.c` | Draws the Vita screen (the colours for the theme are at the top) |
-| `src/music.c` | The background music: a tiny synthesizer and the song's notes |
+| `src/github.c` | Get from GitHub: downloads the newest .vpk from a repo's Releases |
 | `src/mdns.c` | Answers `vitadrop.local` on the network so the shortcut can find the Vita |
 | `src/server.c` | The small web server that serves the upload page and saves files |
 | `web/index.html` | The upload page your iPhone sees |

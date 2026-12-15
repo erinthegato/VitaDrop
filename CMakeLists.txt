@@ -27,18 +27,35 @@ FetchContent_Declare(qrcodegen
 )
 FetchContent_MakeAvailable(qrcodegen)
 
+# The list of trusted website certificates, so "Get from GitHub" can make secure
+# connections (the Vita's own list is too old). It is packed into the .vpk.
+set(CACERT_FILE ${CMAKE_BINARY_DIR}/cacert.pem)
+if(NOT EXISTS ${CACERT_FILE})
+  file(DOWNLOAD https://curl.se/ca/cacert.pem ${CACERT_FILE} STATUS cacert_status TLS_VERIFY ON)
+  list(GET cacert_status 0 cacert_code)
+  if(NOT cacert_code EQUAL 0)
+    file(REMOVE ${CACERT_FILE})
+    message(FATAL_ERROR "Couldn't download cacert.pem: ${cacert_status}")
+  endif()
+endif()
+
 add_executable(${PROJECT_NAME}
   src/main.c
   src/server.c
   src/ui.c
-  src/music.c
   src/mdns.c
+  src/github.c
   ${qrcodegen_SOURCE_DIR}/c/qrcodegen.c
 )
 
 target_include_directories(${PROJECT_NAME} PRIVATE src ${qrcodegen_SOURCE_DIR}/c)
 
 target_link_libraries(${PROJECT_NAME}
+  curl
+  ssl
+  crypto
+  zstd
+  pthread
   vita2d
   SceDisplay_stub
   SceGxm_stub
@@ -51,8 +68,10 @@ target_link_libraries(${PROJECT_NAME}
   SceAppUtil_stub
   SceNet_stub
   SceNetCtl_stub
+  SceSsl_stub
+  SceHttp_stub
+  SceRtc_stub
   ScePower_stub
-  SceAudio_stub
   SceLibKernel_stub
   freetype
   png
@@ -70,4 +89,5 @@ vita_create_vpk(${PROJECT_NAME}.vpk ${VITA_TITLEID} eboot.bin
   FILE sce_sys/livearea/contents/bg.png sce_sys/livearea/contents/bg.png
   FILE sce_sys/livearea/contents/startup.png sce_sys/livearea/contents/startup.png
   FILE sce_sys/livearea/contents/template.xml sce_sys/livearea/contents/template.xml
+  FILE ${CACERT_FILE} cacert.pem
 )
