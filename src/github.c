@@ -10,8 +10,8 @@
  * is packed into the app, because the Vita's own list is too old for GitHub.
  * Each certificate is read on its own and handed to OpenSSL, so one it can't
  * read is skipped instead of breaking the whole list.
- * OpenSSL has nowhere to get random numbers from on the Vita, so before each
- * connection it is fed fresh random bytes from the Vita's own hardware.
+ * OpenSSL has nowhere to get random numbers from on the Vita, so VitaDrop
+ * gives it its own source (the Vita's hardware random number generator).
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -178,28 +178,106 @@ static CURLcode add_certs(CURL *c, void *ctx, void *user)
 }
 
 /* Secure connections need random numbers. OpenSSL can't find any on the Vita
- * by itself ("Insufficient randomness"), so give it 128 bytes from the Vita's
- * hardware random number generator. Called before every connection. */
-static int g_rng_ok = -1;   /* -1 not tried yet, 0 failed, 1 worked */
+ * by itself ("Insufficient randomness"), and feeding it a seed was not enough
+ * on a real Vita. So VitaDrop hands OpenSSL its own source of random numbers:
+ * the Vita's hardware random number generator, or, if that refuses, numbers
+ * stirred from the tiny timing jitter of the CPU through SHA-256. */
+static int g_rng_src = 0;          /* 0 not set up, 1 hardware, 2 timer jitter */
+static int g_rng_err = 0;          /* what the hardware call answered, if it failed */
+static int g_rng_status = -1;      /* RAND_status() after setting up */
 
-static void seed_random(void)
+#ifdef __vita__
+#include <openssl/sha.h>
+
+static unsigned char g_pool[32];   /* timer-jitter state (only used if the hardware refuses) */
+static unsigned long long g_pool_n;
+
+static int hw_bytes(unsigned char *out, int num)
+{
+    while (num > 0) {
+        unsigned char tmp[64];
+        int n = num < 64 ? num : 64;           /* the Vita gives 64 bytes at most per call */
+        int r = sceKernelGetRandomNumber(tmp, 64);
+        if (r < 0) { g_rng_err = r; return 0; }
+        memcpy(out, tmp, n);
+        out += n; num -= n;
+    }
+    return 1;
+}
+
+static void jitter_stir(void)
+{
+    /* time many tiny busy loops; the last bits of each timing vary unpredictably */
+    SHA256_CTX c;
+    SHA256_Init(&c);
+    SHA256_Update(&c, g_pool, sizeof(g_pool));
+    for (int i = 0; i < 4096; i++) {
+        SceUInt64 t0 = sceKernelGetProcessTimeWide();
+        volatile int spin = 0;
+        for (int k = 0; k < (i & 31) + 8; k++) spin += k;
+        SceUInt64 t1 = sceKernelGetProcessTimeWide();
+        SHA256_Update(&c, &t0, sizeof(t0));
+        SHA256_Update(&c, &t1, sizeof(t1));
+    }
+    SHA256_Final(g_pool, &c);
+}
+
+static int jitter_bytes(unsigned char *out, int num)
+{
+    while (num > 0) {
+        unsigned char block[32];
+        SceUInt64 t = sceKernelGetProcessTimeWide();
+        SHA256_CTX c;
+        SHA256_Init(&c);
+        SHA256_Update(&c, g_pool, sizeof(g_pool));
+        SHA256_Update(&c, &g_pool_n, sizeof(g_pool_n));
+        SHA256_Update(&c, &t, sizeof(t));
+        SHA256_Final(block, &c);
+        g_pool_n++;
+        int n = num < 32 ? num : 32;
+        memcpy(out, block, n);
+        out += n; num -= n;
+    }
+    /* move the state on so earlier output can't be worked back from it */
+    SHA256(g_pool, sizeof(g_pool), g_pool);
+    return 1;
+}
+
+static int vita_rand_bytes(unsigned char *buf, int num)
+{
+    if (num <= 0) return 1;
+    if (g_rng_src == 1 && hw_bytes(buf, num)) return 1;
+    if (g_rng_src == 1) { g_rng_src = 2; jitter_stir(); }   /* hardware stopped working */
+    return jitter_bytes(buf, num);
+}
+static int vita_rand_seed(const void *buf, int num) { (void)buf; (void)num; return 1; }
+static int vita_rand_add(const void *buf, int num, double e) { (void)buf; (void)num; (void)e; return 1; }
+static void vita_rand_cleanup(void) {}
+static int vita_rand_status(void) { return 1; }
+
+static RAND_METHOD vita_rand = {
+    vita_rand_seed, vita_rand_bytes, vita_rand_cleanup,
+    vita_rand_add, vita_rand_bytes, vita_rand_status
+};
+#endif
+
+static void setup_random(void)
 {
 #ifdef __vita__
-    unsigned char buf[128];
-    int ok = 1;
-    for (int i = 0; i < (int)sizeof(buf); i += 64)   /* the Vita gives 64 bytes at most per call */
-        if (sceKernelGetRandomNumber(buf + i, 64) < 0) ok = 0;
-    if (ok) RAND_seed(buf, sizeof(buf));
-    memset(buf, 0, sizeof(buf));
-    g_rng_ok = ok && RAND_status() == 1;
-#else
-    g_rng_ok = RAND_status() == 1;
+    if (g_rng_src == 0) {
+        unsigned char test[64];
+        if (hw_bytes(test, sizeof(test))) g_rng_src = 1;
+        else { g_rng_src = 2; jitter_stir(); }
+        memset(test, 0, sizeof(test));
+    }
+    RAND_set_rand_method(&vita_rand);
 #endif
+    g_rng_status = RAND_status();
 }
 
 static CURL *new_request(const char *url)
 {
-    seed_random();
+    setup_random();
     CURL *c = curl_easy_init();
     if (!c) return NULL;
     g_errbuf[0] = '\0';
@@ -338,12 +416,17 @@ static void explain(CURLcode res, long code, int checking)
     if (code >= 400)
         snprintf(g_status.detail, sizeof(g_status.detail), "Web status %ld", code);
     else if (res == CURLE_PEER_FAILED_VERIFICATION || res == CURLE_SSL_CACERT_BADFILE ||
-             res == CURLE_SSL_CONNECT_ERROR)
-        /* say how many certificates loaded, so a photo tells us if the list is the problem */
-        snprintf(g_status.detail, sizeof(g_status.detail), "curl error %d: %.40s [%d certs, %d skipped, rng %s]",
+             res == CURLE_SSL_CONNECT_ERROR) {
+        /* say how many certificates loaded and where random numbers came from,
+         * so a photo tells us which part is the problem */
+        char rng[32];
+        if (g_rng_src == 1) snprintf(rng, sizeof(rng), "rng hw %d", g_rng_status);
+        else if (g_rng_src == 2) snprintf(rng, sizeof(rng), "rng timer %d %08X", g_rng_status, (unsigned)g_rng_err);
+        else snprintf(rng, sizeof(rng), "rng none %d", g_rng_status);
+        snprintf(g_status.detail, sizeof(g_status.detail), "curl error %d: %.36s [%d certs, %d skipped, %s]",
                  (int)res, g_errbuf[0] ? g_errbuf : curl_easy_strerror(res),
-                 g_certs ? sk_X509_num(g_certs) : 0, g_certs_bad,
-                 g_rng_ok == 1 ? "ok" : g_rng_ok == 0 ? "failed" : "not tried");
+                 g_certs ? sk_X509_num(g_certs) : 0, g_certs_bad, rng);
+    }
     else
         snprintf(g_status.detail, sizeof(g_status.detail), "curl error %d: %.70s", (int)res,
                  g_errbuf[0] ? g_errbuf : curl_easy_strerror(res));
