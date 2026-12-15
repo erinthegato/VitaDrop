@@ -29,6 +29,7 @@ typedef struct {
     uint64_t done;       /* bytes downloaded so far */
     uint64_t total;      /* total size, 0 if not known yet */
     char message[160];
+    char detail[96];     /* the technical reason, e.g. "curl error 35: ..." */
 } GithubStatus;
 
 /* Reads (or creates) github.txt in save_dir. Call again to reload the list. */
